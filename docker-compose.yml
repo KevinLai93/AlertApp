@@ -1,0 +1,19 @@
+services:
+  binance-analytics-db:
+    image: postgres:16-alpine
+    container_name: binance_analytics_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${ANALYTICS_DB_NAME:-binance_analytics}
+      POSTGRES_USER: ${ANALYTICS_DB_USER:-binance_analyst}
+      POSTGRES_PASSWORD: ${ANALYTICS_DB_PASSWORD:-AlertBinance#2026!}
+    ports:
+      - "${ANALYTICS_DB_PORT:-5433}:5432"
+    volumes:
+      - ./pgdata/binance_analytics:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${ANALYTICS_DB_USER:-binance_analyst} -d ${ANALYTICS_DB_NAME:-binance_analytics}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+

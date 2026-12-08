@@ -1,0 +1,194 @@
+const DEFAULT_CONFIG = {
+  enabled: true,
+  hourlySnapshotEnabled: true,
+  autoRefreshMinutes: 30,
+  webhookUrl: 'http://localhost:3000/api/v1/webhooks/wh_a958a8a4425154df85450bc4c0a4b1b1',
+  backendBaseUrl: 'http://localhost:3000',
+  riskThreshold: 2.5,
+  contractThresholds: {},
+  pollIntervalSec: 5,
+  cooldownSec: 180,
+};
+
+const lastAlertByKey = new Map();
+
+async function ensureConfig() {
+  const current = await chrome.storage.local.get(Object.keys(DEFAULT_CONFIG));
+  const merged = { ...DEFAULT_CONFIG, ...current };
+  await chrome.storage.local.set(merged);
+  return merged;
+}
+
+async function setupAlarms() {
+  const cfg = await ensureConfig();
+  chrome.alarms.create('hourly_profit_snapshot', { periodInMinutes: 60 });
+  const refreshMin = Number(cfg.autoRefreshMinutes ?? 30);
+  if (refreshMin > 0) {
+    chrome.alarms.create('auto_refresh_binance', { periodInMinutes: Math.max(5, refreshMin) });
+  } else {
+    await chrome.alarms.clear('auto_refresh_binance');
+  }
+}
+
+chrome.runtime.onInstalled.addListener(async () => {
+  await ensureConfig();
+  await chrome.storage.local.remove(['attemptedDetailKeys']);
+  await setupAlarms();
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  setupAlarms();
+});
+
+chrome.storage.onChanged.addListener((changes) => {
+  if (changes.autoRefreshMinutes) {
+    setupAlarms();
+  }
+});
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === 'hourly_profit_snapshot') {
+    captureHourlySnapshot({ manual: false }).catch((err) => {
+      console.warn('[HourlySnapshot] error:', err);
+    });
+  } else if (alarm.name === 'auto_refresh_binance') {
+    refreshBinanceTab().catch(() => {});
+  }
+});
+
+async function refreshBinanceTab() {
+  const tabs = await chrome.tabs.query({ url: 'https://www.binance.com/*' });
+  const targetTab = tabs.find((t) => t.active) || tabs[0];
+  if (targetTab?.id) {
+    await chrome.tabs.reload(targetTab.id);
+  }
+}
+
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg.type === 'TRIGGER_ALERT') {
+    handleTriggerAlert(msg.payload)
+      .then((res) => sendResponse(res))
+      .catch((err) => sendResponse({ ok: false, error: err.message }));
+    return true;
+  }
+  if (msg.type === 'UPDATE_STATUS') {
+    chrome.storage.local.set({ lastStatus: msg.payload });
+    sendResponse({ ok: true });
+    return false;
+  }
+  if (msg.type === 'CAPTURE_SNAPSHOT_NOW') {
+    captureHourlySnapshot({ manual: true })
+      .then((res) => sendResponse(res))
+      .catch((err) => sendResponse({ ok: false, error: err.message }));
+    return true;
+  }
+  return false;
+});
+
+async function captureHourlySnapshot({ manual }) {
+  const cfg = await ensureConfig();
+  if (!manual && !cfg.hourlySnapshotEnabled) {
+    return { ok: true, skipped: true, reason: 'disabled' };
+  }
+
+  const tabs = await chrome.tabs.query({ url: 'https://www.binance.com/*' });
+  const targetTab = tabs.find((t) => t.active) || tabs[0];
+
+  let grids = [];
+  if (targetTab?.id) {
+    try {
+      const scanRes = await chrome.tabs.sendMessage(targetTab.id, { type: 'SCAN_GRIDS_NOW' });
+      grids = scanRes?.grids || [];
+    } catch {
+      grids = [];
+    }
+  }
+  if (grids.length === 0) {
+    const stored = await chrome.storage.local.get(['lastStatus']);
+    grids = stored.lastStatus?.grids || [];
+  }
+  if (grids.length === 0) {
+    return { ok: false, error: '目前沒有可紀錄的網格數據' };
+  }
+
+  const capturedAt = new Date().toISOString();
+  const totalMatchedProfit = Number(
+    grids.reduce((sum, g) => sum + (Number.isFinite(g.matchedProfit) ? g.matchedProfit : 0), 0).toFixed(4)
+  );
+
+  // 純數據紀錄（不依賴截圖），背景或最小化時皆可穩定執行
+  const baseUrl = (cfg.backendBaseUrl || 'http://localhost:3000').replace(/\/$/, '');
+  const resp = await fetch(`${baseUrl}/api/v1/binance/snapshots`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      capturedAt,
+      grids,
+    }),
+  });
+
+  if (!resp.ok) {
+    throw new Error(`後端儲存失敗 HTTP ${resp.status}`);
+  }
+  const saved = await resp.json();
+
+  const { hourlyLogs = [] } = await chrome.storage.local.get(['hourlyLogs']);
+  hourlyLogs.unshift({
+    id: saved.snapshot?.id || String(Date.now()),
+    capturedAt,
+    totalMatchedProfit,
+    grids: grids.map((g) => ({
+      contract: g.contract,
+      matchedProfit: g.matchedProfit,
+      totalProfit: g.totalProfit,
+      unmatchedProfit: g.unmatchedProfit,
+      startPrice: g.startPrice,
+    })),
+  });
+  await chrome.storage.local.set({ hourlyLogs: hourlyLogs.slice(0, 48) });
+
+  return { ok: true, snapshot: saved.snapshot, totalMatchedProfit, gridCount: grids.length };
+}
+
+async function handleTriggerAlert(payload) {
+  const cfg = await ensureConfig();
+  if (!cfg.webhookUrl) {
+    return { ok: false, error: 'Missing webhookUrl' };
+  }
+
+  const now = Date.now();
+  const key = payload.dedupeKey || payload.title;
+  const prev = lastAlertByKey.get(key);
+
+  if (!payload.forceTest && prev) {
+    const elapsedSec = (now - prev.ts) / 1000;
+    const droppedSignificantly =
+      typeof payload.riskValue === 'number' &&
+      typeof prev.riskValue === 'number' &&
+      payload.riskValue <= prev.riskValue - 0.3;
+
+    if (elapsedSec < cfg.cooldownSec && !droppedSignificantly) {
+      return { ok: true, skipped: true, reason: 'cooldown' };
+    }
+  }
+
+  lastAlertByKey.set(key, { ts: now, riskValue: payload.riskValue });
+
+  const res = await fetch(cfg.webhookUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      title: payload.title,
+      message: payload.message,
+      severity: payload.severity || 'critical',
+      source: 'binance-chrome-monitor',
+      metadata: payload.metadata || {},
+    }),
+  });
+
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`HTTP ${res.status}: ${text}`);
+  }
+  return { ok: true, status: res.status };
+}

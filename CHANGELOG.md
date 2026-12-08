@@ -1,0 +1,19 @@
+# Changelog
+
+## [1.0.0] - 2026-12-09
+
+### Added
+- **後端警示平台 (`backend/`)**:
+  - 多專案管理、API Key 與 Webhook Token 驗證（支援一般 JSON 與 Mail-to-Webhook 格式）。
+  - 多通道即時派送：WebSocket（iOS / IoT）、APNs（支援 `time-sensitive` 過渡模式與 `critical` 模式）、HTTP Webhook 與 MQTT。
+  - SQLite 持久化與 Web 管理主控台（`public/index.html`）。
+- **獨立分析資料庫與歷史數據查詢 (`docker-compose.yml`, `analyticsDb.ts`, `public/analytics.html`)**:
+  - 建立獨立 PostgreSQL 16 容器（`binance_analytics`，Port `5433`），包含 `capture_batches` 與 `grid_observations` 正規化資料表。
+  - 新增 `/analytics.html` 歷史數據查詢頁，支援幣別、單號、起訖時間篩選、雙線走勢圖與 CSV 匯出。
+- **iOS AlertApp (`ios/AlertApp/`)**:
+  - SwiftUI 緊急警示 App（無需上架 App Store），透過 `AVAudioSession (.playback)` 強制無視物理靜音鍵發聲並自動拉高系統音量、點擊推播/查看後自動復原音量、內建背景保活與設定內「強制不通知」開關。
+- **Chrome 幣安合約網格監控擴充套件 (`chrome-binance-monitor/`)**:
+  - 純被動讀取幣安 `U 本位網格` 清單所有欄位（合約、開倉時間、保證金、總盈利、已配對利潤、未配對盈虧、資金費用、配對次數、價格區間、風險率、運行時間、止盈/止損）。
+  - 支援依不同合約設定風險值門檻警報、未初始化置頂與開倉時間排序、已停止網格自動隱藏、每小時自動入庫與定期重整分頁。
+- **Mac Mini 部署與打包腳本**:
+  - 新增 `Start_AlertApp.command`、`Stop_AlertApp.command`、`Pack_For_MacMini.command`、`DEPLOY_MAC_MINI.md` 與 `GEMINI_SETUP_PROMPT.md`。

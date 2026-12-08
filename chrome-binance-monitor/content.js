@@ -1,0 +1,712 @@
+(() => {
+  const DEFAULT_CONFIG = {
+    enabled: true,
+    autoOpenDetails: false,
+    riskThreshold: 2.5,
+    contractThresholds: {},
+    pollIntervalSec: 5,
+  };
+
+  let config = { ...DEFAULT_CONFIG };
+  let gridDetailsCache = {};
+  let cacheReady = false;
+  let lastActiveDetailId = null;
+  let lastExtractedGrids = [];
+  let attemptedDetailKeys = new Set();
+  let lastAutoDetailAt = 0;
+  let isAutoOpening = false;
+  let isScanning = false;
+  let badgeEl = null;
+  let timerId = null;
+
+  function ensureBadge() {
+    if (badgeEl && document.body.contains(badgeEl)) return badgeEl;
+    badgeEl = document.createElement('div');
+    badgeEl.id = 'alertapp-binance-badge';
+    badgeEl.style.cssText = [
+      'position:fixed',
+      'bottom:16px',
+      'left:16px',
+      'z-index:999999',
+      'background:rgba(15,23,42,0.92)',
+      'color:#e2e8f0',
+      'border:1px solid #334155',
+      'border-radius:10px',
+      'padding:8px 12px',
+      'font-size:12px',
+      'font-family:-apple-system,BlinkMacSystemFont,sans-serif',
+      'box-shadow:0 4px 16px rgba(0,0,0,0.4)',
+      'pointer-events:none',
+      'max-width:780px',
+      'line-height:1.4',
+    ].join(';');
+    document.body.appendChild(badgeEl);
+    return badgeEl;
+  }
+
+  function updateBadge(text, isAlert = false) {
+    const el = ensureBadge();
+    el.style.borderColor = isAlert ? '#ef4444' : '#334155';
+    el.style.background = isAlert ? 'rgba(127,29,29,0.95)' : 'rgba(15,23,42,0.92)';
+    el.textContent = text;
+  }
+
+  /**
+   * 透過 TreeWalker 將節點內所有文字節點以空白串接，避免相鄰 div 的數字黏在一起
+   */
+  function extractSpacedText(root) {
+    if (!root) return '';
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const parts = [];
+    let node;
+    while ((node = walker.nextNode())) {
+      const t = (node.nodeValue || '').trim();
+      if (t) parts.push(t);
+    }
+    return parts.join(' ').replace(/\s+/g, ' ').trim();
+  }
+
+  function parseRiskFromText(text) {
+    const match = text.match(/(\d+(?:\.\d+)?)\s*(?:低風險|中風險|高風險|低风险|中风险|高风险|Low|Medium|High)/i);
+    if (!match) return null;
+    const value = parseFloat(match[1]);
+    return Number.isFinite(value) ? { value, raw: match[0].trim() } : null;
+  }
+
+  function parseAllUsdtValues(text) {
+    const matches = Array.from(text.matchAll(/([+-]?\s*\d+(?:,\d{3})*(?:\.\d+)?)\s*USDT/gi));
+    return matches
+      .map((m) => parseFloat(m[1].replace(/[\s,]/g, '')))
+      .filter((n) => Number.isFinite(n));
+  }
+
+  function parsePriceRange(text) {
+    if (!text) return null;
+    // 跳過日期 (如 2026-11-28)，只匹配有空白分隔或帶小數點的價格區間 (如 120.00 - 160.00)
+    const matches = Array.from(text.matchAll(/(\d+(?:,\d{3})*(?:\.\d+)?)\s+-\s+(\d+(?:,\d{3})*(?:\.\d+)?)/g));
+    for (const m of matches) {
+      const low = parseFloat(m[1].replace(/,/g, ''));
+      const high = parseFloat(m[2].replace(/,/g, ''));
+      if (Number.isFinite(low) && Number.isFinite(high) && high > low) {
+        return { low, high, raw: `${low} - ${high}` };
+      }
+    }
+    return null;
+  }
+
+  function extractSymbol(contractText) {
+    const m = contractText.match(/([A-Z0-9]{2,20}USDT|[A-Z0-9]{2,20}USDC)/i);
+    return m ? m[1].toUpperCase() : contractText.split(/\s+/)[0].toUpperCase();
+  }
+
+  function extractDetailViewIfOpen(explicitCacheKey = null) {
+    // 嚴格只檢查彈窗/抽屜節點，並使用 textContent 避免觸發瀏覽器強制重排 (Layout Reflow)
+    const containers = Array.from(
+      document.querySelectorAll('[role="dialog"], .bn-modal-content, .bn-drawer-content')
+    );
+    const modal = containers.find((el) => {
+      if (el === document.body || el === document.documentElement) return false;
+      // 若抽屜已關閉被隱藏（display: none / visibility: hidden），直接跳過
+      const style = window.getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden') return false;
+      const t = (el.textContent || '').slice(0, 15000);
+      return /開倉價格|开仓价格|Entry Price/i.test(t) && /預估強平|強平價格|標記價格/i.test(t);
+    });
+    const isDetailPage = /strategyId=/i.test(location.href);
+    const targetRoot = modal || (isDetailPage ? document.querySelector('main, #__APP') : null);
+    if (!targetRoot || targetRoot === document.body) return null;
+
+    // 讀取抽屜前 15000 字元（涵蓋盈虧與倉位卡片，仍遠小於整頁）
+    const bodyText = (targetRoot.textContent || '').slice(0, 15000).replace(/\s+/g, ' ').trim();
+    const isDetailOpen =
+      /開倉價格|起始價格|預估強平價格|網格詳情|策略詳情|Grid Details|Strategy ID|訂單編號/i.test(bodyText) &&
+      /價格範圍|价格范围|Price Range|標記價格|預估強平/i.test(bodyText);
+    if (!isDetailOpen) return null;
+
+    const symbolMatch = bodyText.match(/([A-Z0-9]{2,20}USDT|[A-Z0-9]{2,20}USDC)\s*(?:永續|永续|Perp)?/i);
+    if (!symbolMatch) return null;
+
+    const symbol = symbolMatch[1].toUpperCase();
+    const range = parsePriceRange(bodyText);
+
+    const idMatch = bodyText.match(/(?:策略\s*ID|訂單編號|Strategy\s*ID|Order\s*ID)\s*[:：]?\s*([0-9]{6,})/i);
+    const startMatch = bodyText.match(
+      /(?:起始價格|起始价格|開倉價格|開單價格|開倉價|開倉均價|觸發價格|觸發價|Entry\s*Price|Initial\s*Price)(?:\s*\([^)]*\))?\s*[:：]?\s*([0-9,]+(?:\.[0-9]+)?)/i
+    );
+    const liqMatch = bodyText.match(
+      /(?:預估強平價格|預估強平價|強平價格|强平价格|強平價|Liq\.?\s*Price)(?:\s*\([^)]*\))?\s*[:：]?\s*([0-9,]+(?:\.[0-9]+)?)/i
+    );
+    const markMatch = bodyText.match(
+      /(?:標記價格|标记价格|Mark\s*Price)(?:\s*\([^)]*\))?\s*[:：]?\s*([0-9,]+(?:\.[0-9]+)?)/i
+    );
+
+    let matchedCacheKey = explicitCacheKey;
+    const timeMatch = bodyText.match(/(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})/);
+    if (!matchedCacheKey && timeMatch) {
+      const byTime = lastExtractedGrids.find((g) => g.symbol === symbol && g.createdTime === timeMatch[1]);
+      if (byTime) matchedCacheKey = byTime.cacheKey;
+    }
+    if (!matchedCacheKey && idMatch) {
+      matchedCacheKey = Object.keys(gridDetailsCache).find((k) => gridDetailsCache[k]?.strategyId === idMatch[1]) || null;
+    }
+    if (!matchedCacheKey && range) {
+      const matchedGrid =
+        lastExtractedGrids.find(
+          (g) => g.symbol === symbol && g.highPrice !== null && Math.abs(g.highPrice - range.high) < 0.5
+        ) ||
+        lastExtractedGrids.find(
+          (g) =>
+            g.symbol === symbol &&
+            g.lowPrice !== null &&
+            g.highPrice !== null &&
+            range.low >= g.lowPrice &&
+            range.high <= g.highPrice
+        );
+      if (matchedGrid) {
+        matchedCacheKey = matchedGrid.cacheKey;
+      }
+    }
+    if (!matchedCacheKey) {
+      matchedCacheKey = range ? `${symbol}_${range.raw}` : `${symbol}_`;
+    }
+
+    const detail = {
+      ...(gridDetailsCache[matchedCacheKey] || {}),
+      symbol,
+      updatedAt: new Date().toISOString(),
+    };
+    if (idMatch) detail.strategyId = idMatch[1];
+    else if (lastActiveDetailId) detail.strategyId = lastActiveDetailId;
+    if (startMatch) detail.startPrice = parseFloat(startMatch[1].replace(/,/g, ''));
+    if (liqMatch) detail.liquidationPrice = parseFloat(liqMatch[1].replace(/,/g, ''));
+    if (markMatch) detail.currentPrice = parseFloat(markMatch[1].replace(/,/g, ''));
+
+    if (detail.strategyId || detail.startPrice || detail.liquidationPrice) {
+      const prev = gridDetailsCache[matchedCacheKey] || {};
+      const changed =
+        prev.strategyId !== detail.strategyId ||
+        prev.startPrice !== detail.startPrice ||
+        prev.liquidationPrice !== detail.liquidationPrice ||
+        prev.currentPrice !== detail.currentPrice;
+      if (changed) {
+        gridDetailsCache[matchedCacheKey] = detail;
+        chrome.storage.local.set({ gridDetailsCache });
+        if (detail.startPrice) {
+          updateBadge(`✅ 已取得 ${symbol} 開倉價格: ${detail.startPrice}`);
+        }
+      }
+      return detail;
+    }
+    return null;
+  }
+
+  function sleep(ms) {
+    return new Promise((r) => setTimeout(r, ms));
+  }
+
+  function closeDetailDrawerIfOpen() {
+    // 嚴格只找目前可見的「網格明細抽屜」內右上角的關閉 (×) 按鈕，絕不全域亂點或送出鍵盤事件
+    const visibleDrawers = Array.from(
+      document.querySelectorAll('[role="dialog"], .bn-modal-content, .bn-drawer-content, .bn-drawer')
+    ).filter((el) => {
+      const s = window.getComputedStyle(el);
+      if (s.display === 'none' || s.visibility === 'hidden' || el.getBoundingClientRect().width <= 0) return false;
+      const t = (el.textContent || '').slice(0, 500);
+      return /合約網格|Futures Grid|開倉價格|盈虧/i.test(t);
+    });
+
+    const drawer = visibleDrawers[visibleDrawers.length - 1];
+    if (!drawer) return;
+
+    const explicitClose = drawer.querySelector('[aria-label="Close"], .bn-modal-close, .bn-drawer-close');
+    if (explicitClose instanceof HTMLElement) {
+      explicitClose.click();
+      return;
+    }
+
+    // 抽屜右上角第一顆位於頂部 (top < 120px) 且偏右側的 × SVG
+    const topSvgs = Array.from(drawer.querySelectorAll('svg')).filter((svg) => {
+      const rect = svg.getBoundingClientRect();
+      return rect.top >= 0 && rect.top < 120 && rect.right > window.innerWidth - 120;
+    });
+    if (topSvgs.length > 0) {
+      const btn = topSvgs[0].closest('button, [role="button"], div, span') || topSvgs[0];
+      if (typeof btn.click === 'function') {
+        btn.click();
+      } else {
+        btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      }
+    }
+  }
+
+  function findGridRowElements() {
+    const candidates = Array.from(
+      document.querySelectorAll('.bn-web-table-row, .bn-table-row, table tbody tr, [role="row"]')
+    );
+    return candidates.filter((row) => {
+      if (row.querySelectorAll('[role="columnheader"], th').length > 0) return false;
+      const t = row.textContent || '';
+      if (t.length < 30 || !/USDT|USDC/i.test(t)) return false;
+      // 若該網格已被停止/終止，直接從清單隱藏
+      if (/已終止|已停止|已結束|Terminated|Stopped|Cancelled|Expired/i.test(t)) return false;
+      const hasRisk = /低風險|中風險|高風險|低风险|中风险|高风险|Low|Medium|High/i.test(t);
+      const hasFuturesGrid = /(?:永續|永续|Perp)/i.test(t) && /(?:做多|做空|中性|Long|Short|Neutral)/i.test(t);
+      return hasRisk || hasFuturesGrid;
+    });
+  }
+
+  /**
+   * 安全自動讀取單筆「查看明細」（每 30 秒最多自動開 1 筆，開過就不重複）：
+   * 1. 嚴格限定在網格列「最後一欄（操作欄）」且必須剛好有 3 個操作圖示時，才點擊中間第 2 個（查看明細）。
+   * 2. 絕不點擊第 1 個（停止機器人）或頁面其他區域。
+   */
+  async function tryAutoOpenNextDetail(grids) {
+    const now = Date.now();
+    if (isAutoOpening || now - lastAutoDetailAt < 30000) return;
+
+    // 只在畫面上「真的有可見抽屜/彈窗」時才略過（忽略被 display:none 隱藏的舊抽屜）
+    const hasVisibleModal = Array.from(
+      document.querySelectorAll('[role="dialog"], .bn-modal-content, .bn-drawer-content, .bn-drawer')
+    ).some((el) => {
+      const s = window.getComputedStyle(el);
+      return s.display !== 'none' && s.visibility !== 'hidden' && el.getBoundingClientRect().width > 0;
+    });
+    if (hasVisibleModal) return;
+
+    const targetGrid = grids.find((g) => {
+      if (g.startPrice) return false;
+      const key = g.cacheKey || `${g.symbol}_${g.priceRange}`;
+      if (attemptedDetailKeys.has(key)) return false;
+      return true;
+    });
+    if (!targetGrid) return;
+
+    const rows = findGridRowElements();
+    const matchedRow = rows.find((row) => {
+      const text = row.textContent || '';
+      if (!text.includes(targetGrid.symbol)) return false;
+      if (targetGrid.createdTime && text.includes(targetGrid.createdTime.replace(' ', ''))) return true;
+      if (targetGrid.createdTime && text.includes(targetGrid.createdTime)) return true;
+      return !targetGrid.lowPrice || text.includes(String(targetGrid.lowPrice));
+    });
+    if (!matchedRow) return;
+
+    // 取該列最後 3 個 SVG 圖示（...、查看明細、...），倒數第 2 個即為「查看明細」
+    const svgs = Array.from(matchedRow.querySelectorAll('svg'));
+    if (svgs.length < 3) return;
+    const tailSvgs = svgs.slice(-3);
+    const detailIcon = tailSvgs[1];
+    const detailBtn = detailIcon.closest('button, a, [role="button"]') || detailIcon.parentElement || detailIcon;
+    const cacheKey = targetGrid.cacheKey || `${targetGrid.symbol}_${targetGrid.priceRange}`;
+    attemptedDetailKeys.add(cacheKey);
+    lastAutoDetailAt = now;
+    isAutoOpening = true;
+    chrome.storage.local.set({ attemptedDetailKeys: Array.from(attemptedDetailKeys) });
+
+    try {
+      updateBadge(`🔍 AlertApp 自動讀取 ${targetGrid.symbol} 明細（每 30 秒 1 筆）...`);
+      if (typeof detailBtn.click === 'function') {
+        detailBtn.click();
+      } else {
+        detailBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      }
+      await sleep(2500);
+      extractDetailViewIfOpen(cacheKey);
+      closeDetailDrawerIfOpen();
+    } finally {
+      isAutoOpening = false;
+    }
+  }
+
+  function extractGridRows() {
+    const byKey = new Map();
+    const rows = findGridRowElements();
+
+    rows.forEach((row, idx) => {
+      const spaced = extractSpacedText(row);
+      if (!spaced) return;
+
+      const risk = parseRiskFromText(spaced);
+      const symbol = extractSymbol(spaced);
+      const dirMatch = spaced.match(/(做多|做空|中性|Long|Short|Neutral)\s*(\d+x)/i);
+      if (!risk && !dirMatch) return;
+
+      const contract = dirMatch ? `${symbol} 永續 ${dirMatch[1]} ${dirMatch[2]}` : `${symbol} 永續`;
+      const direction = dirMatch ? dirMatch[1] : null;
+      const leverage = dirMatch ? dirMatch[2] : null;
+      const timeMatch = spaced.match(/(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})/);
+      const createdTime = timeMatch ? timeMatch[1] : null;
+      const marginModeMatch = spaced.match(/(逐倉|全倉|逐仓|全仓|Isolated|Cross)/i);
+      const marginMode = marginModeMatch ? marginModeMatch[1] : null;
+
+      const range = parsePriceRange(spaced);
+
+      const usdtValues = parseAllUsdtValues(spaced);
+      const investedMargin = usdtValues.length >= 1 ? usdtValues[0] : null;
+      const totalProfit = usdtValues.length >= 2 ? usdtValues[1] : null;
+      const fundingFee = usdtValues.length >= 3 ? usdtValues[2] : null;
+      const matchedProfit = usdtValues.length >= 4 ? usdtValues[3] : (usdtValues[1] ?? 0);
+      const unmatchedProfit = usdtValues.length >= 5 ? usdtValues[4] : null;
+
+      const pctMatches = Array.from(spaced.matchAll(/([+-]?\d+(?:\.\d+)?)%/g)).map((m) => parseFloat(m[1]));
+      const totalProfitPct = pctMatches[0] ?? null;
+      const fundingFeePct = pctMatches[1] ?? null;
+      const matchedProfitPct = pctMatches[2] ?? null;
+      const unmatchedProfitPct = pctMatches[3] ?? null;
+
+      const countMatch = spaced.match(
+        /%\s+([0-9,]+)(?=\s+(?:\d+[天時分dhm]|\d+(?:,\d{3})*(?:\.\d+)?\s+-\s+\d+))/i
+      );
+      const matchedCount = countMatch ? parseInt(countMatch[1].replace(/,/g, ''), 10) : null;
+
+      const baseAsset = symbol.replace(/USDT$|USDC$/i, '');
+      const qtyMatch = spaced.match(new RegExp(`([0-9,]+(?:\\.[0-9]+)?)\\s*${baseAsset}\\b`, 'i'));
+      const positionQty = qtyMatch ? `${qtyMatch[1]} ${baseAsset}` : null;
+
+      const tpSlMatch = spaced.match(/((?:\d+(?:\.\d+)?|--)\s*\/\s*(?:\d+(?:\.\d+)?|--))/);
+      const tpSlText = tpSlMatch ? tpSlMatch[1] : null;
+      const durationMatch = spaced.match(/(\d+天\s*\d+時\s*\d+分|\d+時\s*\d+分|\d+分|\d+d\s*\d+h\s*\d+m)/i);
+      const runningDuration = durationMatch ? durationMatch[1] : null;
+      const statusMatch = spaced.match(/(運作中|运行中|Working|Running|已終止|已停止|Terminated|Stopped)/i);
+      const statusText = statusMatch ? statusMatch[1] : null;
+      if (statusText && /已終止|已停止|Terminated|Stopped/i.test(statusText)) return;
+
+      const rowKey = row.getAttribute('data-row-key') || row.dataset?.rowKey || null;
+      const domStrategyId = rowKey && /^[0-9]{6,}$/.test(rowKey) ? rowKey : null;
+      const cacheKey = `${symbol}_${createdTime || range?.raw || idx}`;
+
+      const item = {
+        id: cacheKey,
+        cacheKey,
+        contract,
+        symbol,
+        direction,
+        leverage,
+        createdTime,
+        marginMode,
+        domStrategyId,
+        priceRange: range?.raw || '',
+        lowPrice: range?.low ?? null,
+        highPrice: range?.high ?? null,
+        startPrice: range?.low ?? null,
+        investedMargin,
+        totalProfit,
+        totalProfitPct,
+        fundingFee,
+        fundingFeePct,
+        matchedProfit,
+        matchedProfitPct,
+        unmatchedProfit,
+        unmatchedProfitPct,
+        matchedCount,
+        matchedProfitText: `${matchedProfit >= 0 ? '+' : ''}${matchedProfit} USDT`,
+        positionQty,
+        tpSlText,
+        runningDuration,
+        statusText,
+        riskValue: risk ? risk.value : null,
+        riskText: risk ? risk.raw : '未顯示',
+        rawRowText: spaced,
+      };
+
+      // 去重：避免固定欄/捲動欄 DOM 重複列出同一筆網格，保留資訊較完整的一筆
+      const prev = byKey.get(cacheKey);
+      if (!prev || (item.rawRowText.length > prev.rawRowText.length)) {
+        byKey.set(cacheKey, item);
+      }
+    });
+
+    return Array.from(byKey.values());
+  }
+
+  function enrichWithBotDetails(grids) {
+    if (grids.length === 0) return grids;
+    return grids.map((g) => {
+      const legacyKey = `${g.symbol}_${g.priceRange}`;
+      const cached =
+        gridDetailsCache[g.cacheKey] ||
+        (g.domStrategyId && Object.values(gridDetailsCache).find((c) => c?.strategyId === g.domStrategyId)) ||
+        gridDetailsCache[legacyKey] ||
+        {};
+      const startPrice = cached.startPrice ?? null;
+      const strategyId = cached.strategyId ?? g.domStrategyId ?? null;
+      const liquidationPrice = cached.liquidationPrice ?? null;
+      const currentPrice = cached.currentPrice ?? null;
+      const initialized = Boolean(startPrice);
+      let positionPercent = null;
+      let positionNote = '';
+      let vsStartPercent = null;
+      if (currentPrice !== null && g.lowPrice !== null && g.highPrice !== null && g.highPrice > g.lowPrice) {
+        const pct = ((currentPrice - g.lowPrice) / (g.highPrice - g.lowPrice)) * 100;
+        positionPercent = Number(pct.toFixed(1));
+        if (pct < 0) positionNote = '已跌破網格下限';
+        else if (pct > 100) positionNote = '已突破網格上限';
+        else if (pct <= 25) positionNote = '區間低檔';
+        else if (pct >= 75) positionNote = '區間高檔';
+        else positionNote = '區間中段';
+      }
+      if (currentPrice !== null && startPrice && startPrice > 0) {
+        vsStartPercent = Number((((currentPrice - startPrice) / startPrice) * 100).toFixed(2));
+      }
+      return {
+        ...g,
+        initialized,
+        strategyId,
+        startPrice,
+        liquidationPrice,
+        currentPrice,
+        positionPercent,
+        positionNote,
+        vsStartPercent,
+      };
+    });
+  }
+
+  function getThresholdForSymbol(symbol) {
+    const custom = config.contractThresholds?.[symbol];
+    if (typeof custom === 'number' && Number.isFinite(custom)) {
+      return custom;
+    }
+    return config.riskThreshold;
+  }
+
+  async function scanOnce() {
+    if (isScanning) return [];
+    isScanning = true;
+    try {
+      extractDetailViewIfOpen();
+
+      if (!config.enabled) {
+        updateBadge('⏸ AlertApp 監控已暫停');
+        return [];
+      }
+
+      const rawGrids = extractGridRows();
+      lastExtractedGrids = rawGrids;
+      const grids = enrichWithBotDetails(rawGrids);
+
+      // 純被動讀取，絕不自動點擊幣安頁面上的任何按鈕
+
+      if (grids.length === 0) {
+        updateBadge('🟡 AlertApp 待機中（未偵測到運行中網格列表）');
+        chrome.runtime.sendMessage({
+          type: 'UPDATE_STATUS',
+          payload: { updatedAt: new Date().toISOString(), grids: [], note: '未偵測到網格列表' },
+        });
+        return [];
+      }
+
+      const risky = grids.filter((g) => {
+        const threshold = getThresholdForSymbol(g.symbol);
+        const hitNumeric = typeof g.riskValue === 'number' && g.riskValue < threshold;
+        const hitText = /高風險|高风险/i.test(g.riskText || '');
+        return hitNumeric || hitText;
+      });
+
+      chrome.runtime.sendMessage({
+        type: 'UPDATE_STATUS',
+        payload: { updatedAt: new Date().toISOString(), grids },
+      });
+
+      if (risky.length > 0) {
+        const summary = risky.map((g) => `${g.symbol}:${g.riskText}`).join(' | ');
+        updateBadge(`🚨 風險警報！${summary}`, true);
+
+        for (const g of risky) {
+          const threshold = getThresholdForSymbol(g.symbol);
+          const posDesc =
+            g.currentPrice !== null
+              ? `，現價 ${g.currentPrice}${g.positionPercent !== null ? ` (區間 ${g.positionPercent}% ${g.positionNote})` : ''}`
+              : '';
+          chrome.runtime.sendMessage({
+            type: 'TRIGGER_ALERT',
+            payload: {
+              dedupeKey: `grid:${g.id}`,
+              riskValue: g.riskValue,
+              title: `⚠️ ${g.symbol} 網格風險警示 (${g.riskValue ?? g.riskText})`,
+              message: `${g.contract} 風險率降至 ${g.riskText}（低於 ${g.symbol} 門檻 ${threshold}）${g.priceRange ? `，區間 ${g.priceRange}` : ''}${posDesc}`,
+              severity: 'critical',
+              metadata: g,
+            },
+          });
+        }
+      } else {
+        const preview = grids
+          .slice(0, 3)
+          .map((g) => {
+            const pos = g.positionPercent !== null ? ` 現價${g.currentPrice}(${g.positionPercent}%)` : '';
+            return `${g.symbol} 風險${g.riskValue ?? '-'}${pos}`;
+          })
+          .join(' | ');
+        updateBadge(`🟢 AlertApp 監控中（${grids.length} 筆）${preview}`);
+      }
+
+      return grids;
+    } finally {
+      isScanning = false;
+    }
+  }
+
+  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (msg.type === 'SCAN_GRIDS_NOW') {
+      scanOnce()
+        .then((grids) => sendResponse({ ok: true, grids }))
+        .catch(() => sendResponse({ ok: false, grids: [] }));
+      return true;
+    }
+    if (msg.type === 'READ_OPEN_DRAWER_NOW') {
+      const detail = extractDetailViewIfOpen();
+      scanOnce()
+        .then((grids) => sendResponse({ ok: Boolean(detail), detail, grids }))
+        .catch(() => sendResponse({ ok: false }));
+      return true;
+    }
+    if (msg.type === 'SYNC_DETAILS_NOW') {
+      const raw = extractGridRows();
+      const grids = enrichWithBotDetails(raw);
+      syncGridDetailsManually(grids)
+        .then(() => scanOnce())
+        .then((resGrids) => sendResponse({ ok: true, grids: resGrids }))
+        .catch(() => sendResponse({ ok: false }));
+      return true;
+    }
+    return false;
+  });
+
+  window.addEventListener('message', (event) => {
+    if (event.source !== window) return;
+    if (event.data?.source === 'ALERTAPP_BINANCE_ACTIVE_DETAIL_ID' && event.data?.strategyId) {
+      lastActiveDetailId = String(event.data.strategyId);
+      if (cacheReady) {
+        extractDetailViewIfOpen();
+      }
+      return;
+    }
+    if (event.data?.source !== 'ALERTAPP_BINANCE_HOOK') return;
+    if (!cacheReady) return;
+    if (lastExtractedGrids.length === 0) {
+      lastExtractedGrids = extractGridRows();
+    }
+    const items = event.data.items || [];
+    let changed = false;
+    for (const item of items) {
+      const low = item.lowPrice !== null && item.lowPrice !== undefined ? parseFloat(item.lowPrice) : null;
+      const high = item.highPrice !== null && item.highPrice !== undefined ? parseFloat(item.highPrice) : null;
+      const rangeStr = low !== null && high !== null ? `${low} - ${high}` : '';
+
+      // 依序比對：createdTime (數字或字串) -> strategyId -> symbol+priceRange+investedMargin -> symbol+priceRange
+      let cacheKey = '';
+      if (item.createTime) {
+        const rawNum = Number(item.createTime);
+        const ms = Number.isFinite(rawNum) && rawNum > 0
+          ? (rawNum < 1e12 ? rawNum * 1000 : rawNum)
+          : Date.parse(String(item.createTime).replace(' ', 'T'));
+        if (Number.isFinite(ms) && ms > 0) {
+          // 容許畫面顯示時間與 API 時間戳差 10 秒內都能配對成功
+          const byTime = lastExtractedGrids.find((g) => {
+            if (g.symbol !== item.symbol || !g.createdTime) return false;
+            const gMs = Date.parse(g.createdTime.replace(' ', 'T'));
+            return Number.isFinite(gMs) && Math.abs(gMs - ms) <= 10000;
+          });
+          if (byTime) cacheKey = byTime.cacheKey;
+        }
+      }
+      if (!cacheKey && item.strategyId) {
+        const matchedGrid = lastExtractedGrids.find((g) => g.domStrategyId === item.strategyId);
+        if (matchedGrid) cacheKey = matchedGrid.cacheKey;
+      }
+      if (!cacheKey && item.strategyId) {
+        const matchedKey = Object.keys(gridDetailsCache).find(
+          (k) => gridDetailsCache[k]?.strategyId === item.strategyId
+        );
+        if (matchedKey) cacheKey = matchedKey;
+      }
+      if (!cacheKey && rangeStr && item.investedMargin !== null && item.investedMargin !== undefined) {
+        const marginNum = parseFloat(item.investedMargin);
+        const byMargin = lastExtractedGrids.find(
+          (g) =>
+            g.symbol === item.symbol &&
+            g.priceRange === rangeStr &&
+            g.investedMargin !== null &&
+            Math.abs(g.investedMargin - marginNum) < 0.5
+        );
+        if (byMargin) cacheKey = byMargin.cacheKey;
+      }
+      if (!cacheKey && rangeStr) {
+        const byRange = lastExtractedGrids.find((g) => g.symbol === item.symbol && g.priceRange === rangeStr);
+        if (byRange) cacheKey = byRange.cacheKey;
+      }
+      if (!cacheKey) cacheKey = `${item.symbol}_${rangeStr}`;
+
+      const prev = gridDetailsCache[cacheKey] || {};
+      const parsedStart =
+        item.startPrice !== null && item.startPrice !== undefined && Number(item.startPrice) > 0
+          ? Number(item.startPrice)
+          : null;
+      const parsedLiq =
+        item.liquidationPrice !== null && item.liquidationPrice !== undefined && Number(item.liquidationPrice) > 0
+          ? Number(item.liquidationPrice)
+          : null;
+      const nextDetail = {
+        ...prev,
+        symbol: item.symbol,
+        priceRange: rangeStr || prev.priceRange,
+        strategyId: item.strategyId || prev.strategyId,
+        startPrice: parsedStart ?? prev.startPrice,
+        liquidationPrice: parsedLiq ?? prev.liquidationPrice,
+        updatedAt: new Date().toISOString(),
+      };
+      if (
+        prev.strategyId !== nextDetail.strategyId ||
+        prev.startPrice !== nextDetail.startPrice ||
+        prev.liquidationPrice !== nextDetail.liquidationPrice
+      ) {
+        gridDetailsCache[cacheKey] = nextDetail;
+        changed = true;
+      }
+    }
+    if (changed) {
+      chrome.storage.local.set({ gridDetailsCache });
+      scanOnce();
+    }
+  });
+
+  async function init() {
+    const stored = await chrome.storage.local.get([
+      'enabled',
+      'autoOpenDetails',
+      'riskThreshold',
+      'contractThresholds',
+      'pollIntervalSec',
+      'gridDetailsCache',
+      'attemptedDetailKeys',
+    ]);
+    config = { ...DEFAULT_CONFIG, ...stored };
+    gridDetailsCache = stored.gridDetailsCache || {};
+    attemptedDetailKeys = new Set(stored.attemptedDetailKeys || []);
+    cacheReady = true;
+
+    chrome.storage.onChanged.addListener((changes) => {
+      if (changes.enabled) config.enabled = changes.enabled.newValue;
+      if (changes.autoOpenDetails) config.autoOpenDetails = Boolean(changes.autoOpenDetails.newValue);
+      if (changes.riskThreshold) config.riskThreshold = Number(changes.riskThreshold.newValue) || 2.5;
+      if (changes.contractThresholds) config.contractThresholds = changes.contractThresholds.newValue || {};
+      if (changes.pollIntervalSec) {
+        config.pollIntervalSec = Math.max(2, Number(config.pollIntervalSec.newValue) || 5);
+        restartTimer();
+      }
+      scanOnce();
+    });
+
+    restartTimer();
+    scanOnce();
+    window.postMessage({ source: 'ALERTAPP_REQUEST_BUFFER' }, '*');
+  }
+
+  function restartTimer() {
+    if (timerId) clearInterval(timerId);
+    timerId = setInterval(scanOnce, Math.max(2, config.pollIntervalSec) * 1000);
+  }
+
+  init();
+})();

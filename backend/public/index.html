@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Alert Platform Console</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --panel: #131a26;
+      --border: #232d3f;
+      --text: #e6edf7;
+      --muted: #8b9bb4;
+      --accent: #ef4444;
+      --accent-hover: #dc2626;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --blue: #3b82f6;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      padding: 18px 28px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: #0f1520;
+    }
+    header h1 {
+      margin: 0;
+      font-size: 1.25rem;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .container {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 24px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 20px;
+    }
+    @media (max-width: 900px) {
+      .container { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+    }
+    .card.full { grid-column: 1 / -1; }
+    h2 {
+      margin: 0 0 14px;
+      font-size: 1.05rem;
+      color: #f8fafc;
+    }
+    label {
+      display: block;
+      font-size: 0.82rem;
+      color: var(--muted);
+      margin-bottom: 4px;
+      margin-top: 10px;
+    }
+    input, select, textarea {
+      width: 100%;
+      padding: 9px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #0b0f17;
+      color: var(--text);
+      font-size: 0.9rem;
+    }
+    button {
+      margin-top: 12px;
+      padding: 9px 15px;
+      border-radius: 8px;
+      border: none;
+      background: var(--blue);
+      color: white;
+      font-weight: 600;
+      cursor: pointer;
+      font-size: 0.88rem;
+    }
+    button.danger { background: var(--accent); }
+    button.danger:hover { background: var(--accent-hover); }
+    button.secondary { background: #263247; }
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.8rem;
+      background: #090d14;
+      padding: 8px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      word-break: break-all;
+      margin-top: 4px;
+    }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.72rem;
+      font-weight: 600;
+    }
+    .badge.ok { background: rgba(34,197,94,0.15); color: var(--ok); }
+    .badge.off { background: rgba(139,155,180,0.15); color: var(--muted); }
+    .badge.crit { background: rgba(239,68,68,0.18); color: #fca5a5; }
+    .badge.warn { background: rgba(245,158,11,0.18); color: #fcd34d; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.85rem;
+      margin-top: 10px;
+    }
+    th, td {
+      text-align: left;
+      padding: 9px 8px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    th { color: var(--muted); font-weight: 600; }
+    .row-actions { display: flex; gap: 8px; align-items: center; }
+    .small-btn { margin-top: 0; padding: 4px 10px; font-size: 0.78rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>🚨 Alert Platform Console</h1>
+    <div style="display:flex;gap:10px;align-items:center;">
+      <a href="/analytics.html" style="color:#93c5fd;text-decoration:none;font-size:0.88rem;padding:6px 12px;border:1px solid var(--border);border-radius:8px;background:#131a26;">📊 歷史數據查詢</a>
+      <select id="projectSelect" style="width:240px;"></select>
+      <button class="secondary small-btn" onclick="refreshAll()">重新整理</button>
+    </div>
+  </header>
+
+  <div class="container">
+    <!-- Project Info & Credentials -->
+    <div class="card">
+      <h2>專案設定與觸發端點</h2>
+      <label>Project ID</label>
+      <div id="projId" class="mono">-</div>
+
+      <label>Webhook URL（給 Mail-to-Webhook / 監控系統呼叫）</label>
+      <div id="webhookUrl" class="mono">-</div>
+
+      <label>API Key（給程式化呼叫 POST /api/v1/alerts）</label>
+      <div id="apiKey" class="mono">-</div>
+
+      <label>iOS 推播模式</label>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <select id="pushModeSelect">
+          <option value="time-sensitive">time-sensitive（過渡/備援方案：免特殊權限）</option>
+          <option value="critical">critical（Critical Alerts：需 Apple 核准）</option>
+        </select>
+        <button class="small-btn" onclick="updatePushMode()">儲存</button>
+      </div>
+    </div>
+
+    <!-- Trigger Test Alert -->
+    <div class="card">
+      <h2>發送測試 Alert（同時通知 iPhone 與 IoT）</h2>
+      <label>標題 (Title)</label>
+      <input id="alertTitle" value="伺服器異常告警" />
+      <label>內容 (Message)</label>
+      <textarea id="alertMessage" rows="2">偵測到核心服務無回應，請立即處理！</textarea>
+      <label>嚴重度 (Severity)</label>
+      <select id="alertSeverity">
+        <option value="critical">critical（緊急）</option>
+        <option value="warning">warning（警告）</option>
+        <option value="info">info（通知）</option>
+      </select>
+      <button class="danger" onclick="triggerTestAlert()">🔥 立即觸發 Alert（經由 Webhook）</button>
+    </div>
+
+    <!-- Devices -->
+    <div class="card full">
+      <h2>已註冊裝置（同專案下的 Alert App &amp; IoT 裝置）</h2>
+      <div style="display:grid;grid-template-columns:1fr 120px 150px 1fr auto;gap:8px;align-items:end;margin-bottom:12px;">
+        <div>
+          <label>裝置名稱</label>
+          <input id="devName" placeholder="例如: Kevin iPhone / 機房蜂鳴器" />
+        </div>
+        <div>
+          <label>類型</label>
+          <select id="devKind" onchange="toggleDevFields()">
+            <option value="ios">iOS App</option>
+            <option value="iot">IoT 裝置</option>
+          </select>
+        </div>
+        <div>
+          <label>IoT 傳輸</label>
+          <select id="devTransport">
+            <option value="websocket">WebSocket</option>
+            <option value="http_webhook">HTTP Webhook</option>
+            <option value="mqtt">MQTT</option>
+          </select>
+        </div>
+        <div>
+          <label id="devExtraLabel">APNs Token（選填，留空則走 WebSocket 備援）</label>
+          <input id="devExtra" placeholder="APNs hex token / Webhook URL / MQTT topic" />
+        </div>
+        <button style="margin-top:0;" onclick="addDevice()">新增裝置</button>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>名稱 / ID</th>
+            <th>類型</th>
+            <th>通道 / 設定</th>
+            <th>連線狀態</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody id="devicesBody"></tbody>
+      </table>
+    </div>
+
+    <!-- Alert History -->
+    <div class="card full">
+      <h2>警示觸發紀錄與派送狀態</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>時間</th>
+            <th>標題 / 內容</th>
+            <th>來源</th>
+            <th>派送結果</th>
+            <th>狀態</th>
+          </tr>
+        </thead>
+        <tbody id="alertsBody"></tbody>
+      </table>
+    </div>
+
+    <!-- Binance Hourly Profit Snapshots -->
+    <div class="card full">
+      <h2>📊 幣安網格每小時盈虧截圖紀錄（僅看已配對利潤）</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>時間點</th>
+            <th>總已配對利潤</th>
+            <th>各網格明細（已配對利潤 / 起始與當前持倉位 / 風險率）</th>
+            <th>截圖</th>
+          </tr>
+        </thead>
+        <tbody id="snapshotsBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    let projects = [];
+    let currentProject = null;
+
+    function toggleDevFields() {
+      const kind = document.getElementById('devKind').value;
+      const transport = document.getElementById('devTransport');
+      const label = document.getElementById('devExtraLabel');
+      if (kind === 'ios') {
+        transport.disabled = true;
+        label.textContent = 'APNs Token（選填，留空則走 WebSocket 備援）';
+      } else {
+        transport.disabled = false;
+        label.textContent = 'Webhook URL 或 MQTT Topic（WebSocket 可留空）';
+      }
+    }
+
+    async function loadProjects() {
+      const res = await fetch('/api/v1/projects');
+      const data = await res.json();
+      projects = data.projects || [];
+      const select = document.getElementById('projectSelect');
+      const prev = select.value;
+      select.innerHTML = projects.map(p => `<option value="${p.id}">${p.name}</option>`).join('');
+      if (prev && projects.some(p => p.id === prev)) select.value = prev;
+      currentProject = projects.find(p => p.id === select.value) || projects[0];
+      renderProjectInfo();
+    }
+
+    function renderProjectInfo() {
+      if (!currentProject) return;
+      document.getElementById('projId').textContent = currentProject.id;
+      document.getElementById('webhookUrl').textContent = `${location.origin}/api/v1/webhooks/${currentProject.webhookToken}`;
+      document.getElementById('apiKey').textContent = currentProject.apiKey;
+      document.getElementById('pushModeSelect').value = currentProject.pushMode;
+    }
+
+    async function updatePushMode() {
+      if (!currentProject) return;
+      const pushMode = document.getElementById('pushModeSelect').value;
+      await fetch(`/api/v1/projects/${currentProject.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pushMode })
+      });
+      await refreshAll();
+    }
+
+    async function loadDevices() {
+      if (!currentProject) return;
+      const res = await fetch(`/api/v1/devices?projectId=${encodeURIComponent(currentProject.id)}`);
+      const data = await res.json();
+      const tbody = document.getElementById('devicesBody');
+      tbody.innerHTML = (data.devices || []).map(d => {
+        const extra = d.kind === 'ios'
+          ? (d.apnsToken ? `APNs: ${d.apnsToken.slice(0, 14)}...` : 'WebSocket Fallback')
+          : `${d.iotTransport}${d.endpointUrl ? ' -> ' + d.endpointUrl : d.mqttTopic ? ' -> ' + d.mqttTopic : ''}`;
+        return `
+          <tr>
+            <td><strong>${d.name}</strong><br><span style="color:var(--muted);font-size:0.75rem">${d.id}</span></td>
+            <td><span class="badge ${d.kind === 'ios' ? 'warn' : 'ok'}">${d.kind.toUpperCase()}</span></td>
+            <td>${extra}</td>
+            <td><span class="badge ${d.online ? 'ok' : 'off'}">${d.online ? 'WS 在線' : '離線'}</span></td>
+            <td><button class="secondary small-btn" onclick="deleteDevice('${d.id}')">刪除</button></td>
+          </tr>
+        `;
+      }).join('') || '<tr><td colspan="5" style="color:var(--muted)">尚無裝置</td></tr>';
+    }
+
+    async function addDevice() {
+      if (!currentProject) return;
+      const name = document.getElementById('devName').value.trim();
+      const kind = document.getElementById('devKind').value;
+      const iotTransport = document.getElementById('devTransport').value;
+      const extra = document.getElementById('devExtra').value.trim();
+      if (!name) return alert('請輸入裝置名稱');
+
+      const body = { projectId: currentProject.id, name, kind };
+      if (kind === 'ios') {
+        if (extra) body.apnsToken = extra;
+      } else {
+        body.iotTransport = iotTransport;
+        if (iotTransport === 'http_webhook') body.endpointUrl = extra;
+        if (iotTransport === 'mqtt') body.mqttTopic = extra;
+      }
+
+      await fetch('/api/v1/devices', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      document.getElementById('devName').value = '';
+      document.getElementById('devExtra').value = '';
+      await loadDevices();
+    }
+
+    async function deleteDevice(id) {
+      await fetch(`/api/v1/devices/${id}`, { method: 'DELETE' });
+      await loadDevices();
+    }
+
+    async function triggerTestAlert() {
+      if (!currentProject) return;
+      const title = document.getElementById('alertTitle').value;
+      const message = document.getElementById('alertMessage').value;
+      const severity = document.getElementById('alertSeverity').value;
+      await fetch(`/api/v1/webhooks/${currentProject.webhookToken}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title, message, severity, source: 'dashboard-test' })
+      });
+      await loadAlerts();
+    }
+
+    async function ackAlert(id) {
+      await fetch(`/api/v1/alerts/${id}/ack`, { method: 'POST' });
+      await loadAlerts();
+    }
+
+    async function loadAlerts() {
+      if (!currentProject) return;
+      const res = await fetch(`/api/v1/alerts?projectId=${encodeURIComponent(currentProject.id)}&limit=20`);
+      const data = await res.json();
+      const tbody = document.getElementById('alertsBody');
+      tbody.innerHTML = (data.alerts || []).map(a => {
+        const logs = (a.deliveries || []).map(l =>
+          `<div>[${l.deviceName}] ${l.channel}: <strong>${l.status}</strong> (${l.detail})</div>`
+        ).join('');
+        return `
+          <tr>
+            <td style="white-space:nowrap">${new Date(a.createdAt).toLocaleString()}</td>
+            <td><span class="badge crit">${a.severity}</span> <strong>${a.title}</strong><br>${a.message}</td>
+            <td>${a.source}</td>
+            <td style="font-size:0.78rem">${logs || '<span style="color:var(--muted)">無目標裝置</span>'}</td>
+            <td>
+              ${a.acknowledged
+                ? '<span class="badge ok">已確認</span>'
+                : `<button class="small-btn" onclick="ackAlert('${a.id}')">確認解除</button>`}
+            </td>
+          </tr>
+        `;
+      }).join('') || '<tr><td colspan="5" style="color:var(--muted)">尚無警示紀錄</td></tr>';
+    }
+
+    async function loadSnapshots() {
+      const res = await fetch('/api/v1/binance/snapshots?limit=24');
+      const data = await res.json();
+      const tbody = document.getElementById('snapshotsBody');
+      tbody.innerHTML = (data.snapshots || []).map(s => {
+        const items = (s.grids || []).map(g => {
+          const pos = g.positionPercent !== null && g.positionPercent !== undefined
+            ? `現價 ${g.currentPrice ?? '-'} (區間 ${g.positionPercent}%)`
+            : (g.priceRange ? `區間 ${g.priceRange}` : '');
+          const extra = [
+            g.strategyId ? `單號 #${g.strategyId}` : null,
+            g.startPrice ? `起始價 ${g.startPrice}` : null,
+            g.liquidationPrice ? `強平 ${g.liquidationPrice}` : null,
+          ].filter(Boolean).join(' | ');
+          const profits = [
+            `已配對 <span style="color:var(--ok)">${g.matchedProfit >= 0 ? '+' : ''}${g.matchedProfit} USDT</span>`,
+            g.totalProfit !== null && g.totalProfit !== undefined ? `總盈利 ${g.totalProfit >= 0 ? '+' : ''}${g.totalProfit}` : null,
+            g.unmatchedProfit !== null && g.unmatchedProfit !== undefined ? `未配對 ${g.unmatchedProfit >= 0 ? '+' : ''}${g.unmatchedProfit}` : null,
+          ].filter(Boolean).join(' / ');
+          return `<div><strong>${g.contract}</strong>：${profits} ${g.riskText ? `| ${g.riskText}` : ''} ${pos ? `| ${pos}` : ''}${extra ? `<br><span style="color:var(--muted)">${extra}</span>` : ''}</div>`;
+        }).join('');
+        const imgHtml = s.screenshotUrl
+          ? `<a href="${s.screenshotUrl}" target="_blank"><img src="${s.screenshotUrl}" style="max-width:140px;border-radius:6px;border:1px solid var(--border)" /></a>`
+          : '<span style="color:var(--muted)">無截圖</span>';
+        return `
+          <tr>
+            <td style="white-space:nowrap">${new Date(s.capturedAt).toLocaleString()}</td>
+            <td><strong style="color:${s.totalMatchedProfit >= 0 ? 'var(--ok)' : 'var(--accent)'}">${s.totalMatchedProfit >= 0 ? '+' : ''}${s.totalMatchedProfit} USDT</strong></td>
+            <td style="font-size:0.78rem">${items || '-'}</td>
+            <td>${imgHtml}</td>
+          </tr>
+        `;
+      }).join('') || '<tr><td colspan="4" style="color:var(--muted)">尚無每小時截圖紀錄</td></tr>';
+    }
+
+    async function refreshAll() {
+      await loadProjects();
+      await Promise.all([loadDevices(), loadAlerts(), loadSnapshots()]);
+    }
+
+    document.getElementById('projectSelect').addEventListener('change', () => {
+      const id = document.getElementById('projectSelect').value;
+      currentProject = projects.find(p => p.id === id) || null;
+      renderProjectInfo();
+      loadDevices();
+      loadAlerts();
+    });
+
+    toggleDevFields();
+    refreshAll();
+    setInterval(() => { loadDevices(); loadAlerts(); loadSnapshots(); }, 5000);
+  </script>
+</body>
+</html>
+

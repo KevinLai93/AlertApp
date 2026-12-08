@@ -1,0 +1,26 @@
+{
+  "name": "alert-platform-backend",
+  "version": "1.0.0",
+  "description": "Backend platform for triggering Alert App (iOS) and IoT device notifications via Webhook, API, WebSocket, MQTT, and APNs.",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "build": "tsc",
+    "start": "node dist/server.js",
+    "test": "tsx --test tests/api.test.ts"
+  },
+  "dependencies": {
+    "@types/pg": "^8.23.1",
+    "express": "^5.1.0",
+    "mqtt": "^5.10.1",
+    "pg": "^8.23.1",
+    "ws": "^8.18.1"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.10.0",
+    "@types/ws": "^8.5.14",
+    "tsx": "^4.19.3",
+    "typescript": "^5.7.3"
+  }
+}

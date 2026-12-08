@@ -1,0 +1,9 @@
+node_modules/
+dist/
+pgdata/
+backend/data/
+dist-package/
+ios/AlertApp/build/
+.env
+*.log
+

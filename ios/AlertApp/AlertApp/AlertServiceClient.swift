@@ -34,7 +34,7 @@ final class AlertServiceClient: ObservableObject {
     private var pingTask: Task<Void, Never>?
 
     private init() {
-        self.serverBaseURL = UserDefaults.standard.string(forKey: "serverBaseURL") ?? "http://192.168.0.184:3000"
+        self.serverBaseURL = UserDefaults.standard.string(forKey: "serverBaseURL") ?? "https://alert.euf-api.com"
         self.projectId = UserDefaults.standard.string(forKey: "projectId") ?? "default-project"
         self.deviceName = UserDefaults.standard.string(forKey: "deviceName") ?? UIDevice.current.name
         self.forceMuteAlerts = UserDefaults.standard.bool(forKey: "forceMuteAlerts")
@@ -138,7 +138,8 @@ final class AlertServiceClient: ObservableObject {
     private func listen(task: URLSessionWebSocketTask) {
         task.receive { [weak self] result in
             Task { @MainActor in
-                guard let self else { return }
+                // 忽略已被新連線取代的舊 WebSocket task 回呼，避免舊 task cancel 時觸發無限重連迴圈
+                guard let self, self.webSocketTask === task else { return }
                 switch result {
                 case .success(let message):
                     self.isConnected = true

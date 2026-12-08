@@ -12,6 +12,11 @@ final class AlertAudioManager: ObservableObject {
     static let shared = AlertAudioManager()
 
     @Published private(set) var isRinging = false
+    @Published var alarmVolume: Float {
+        didSet {
+            UserDefaults.standard.set(alarmVolume, forKey: "alarmVolume")
+        }
+    }
     @Published var isBackgroundKeepAliveEnabled: Bool {
         didSet {
             UserDefaults.standard.set(isBackgroundKeepAliveEnabled, forKey: "bgKeepAliveEnabled")
@@ -36,6 +41,11 @@ final class AlertAudioManager: ObservableObject {
     }()
 
     private init() {
+        if UserDefaults.standard.object(forKey: "alarmVolume") == nil {
+            self.alarmVolume = 1.0
+        } else {
+            self.alarmVolume = max(0.1, min(1.0, UserDefaults.standard.float(forKey: "alarmVolume")))
+        }
         if UserDefaults.standard.object(forKey: "bgKeepAliveEnabled") == nil {
             self.isBackgroundKeepAliveEnabled = true
         } else {
@@ -58,7 +68,7 @@ final class AlertAudioManager: ObservableObject {
         stopBackgroundKeepAlive()
 
         configureAudioSession(options: [.duckOthers])
-        forceSystemVolume(to: 1.0, savePrevious: true)
+        forceSystemVolume(to: alarmVolume, savePrevious: true)
 
         do {
             let wavData = Self.generateSirenWavData(durationSeconds: 2.0)

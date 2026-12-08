@@ -126,7 +126,7 @@ struct ContentView: View {
             }
         }
         .sheet(isPresented: $showSettings) {
-            SettingsSheet(client: client)
+            SettingsSheet(client: client, audio: audio)
         }
         .task {
             NotificationManager.shared.setup()
@@ -188,6 +188,7 @@ struct EmergencyAlertOverlay: View {
 
 struct SettingsSheet: View {
     @ObservedObject var client: AlertServiceClient
+    @ObservedObject var audio: AlertAudioManager
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -204,6 +205,15 @@ struct SettingsSheet: View {
                     TextField("裝置名稱", text: $client.deviceName)
                 }
                 Section("通知設定") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("警示音量")
+                            Spacer()
+                            Text("\(Int(audio.alarmVolume * 100))%")
+                                .foregroundStyle(.secondary)
+                        }
+                        Slider(value: $audio.alarmVolume, in: 0.1...1.0, step: 0.05)
+                    }
                     Toggle("強制不通知", isOn: $client.forceMuteAlerts)
                     Text("開啟後收到警報只會記錄在歷史清單，不會發聲、震動或跳出通知")
                         .font(.caption2)

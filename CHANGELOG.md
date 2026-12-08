@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.1.0] - 2026-12-09
+
+### Changed & Fixed
+- **iOS AlertApp (`ios/AlertApp/`)**:
+  - 預設後端網域改為 `https://alert.euf-api.com`。
+  - 修正 WebSocket 舊 task 取消時觸發無限重連閃跳的競態問題。
+  - 修正點擊推播通知進入 App 時因 `UNUserNotificationCenterDelegate` `async` 橋接導致的閃退，並於點擊通知時立即停止響鈴且復原音量。
+  - 在設定頁新增「警示音量」滑桿（10%～100%）。
+- **Chrome 幣安網格監控擴充套件 (`chrome-binance-monitor/`)**:
+  - 移除「現價」欄位顯示，並徹底移除自動點擊幣安按鈕邏輯，改為 100% 純被動讀取。
+  - 新增「紀錄(分)」與「重整(分, 0關)」自訂間隔（最小皆可設為 1 分鐘），並顯示上次自動重整時間。
+  - 新增「清除快取」連結，且每小時紀錄與總覽連結自動跟隨 Webhook URL 網域。
+
 ## [1.0.0] - 2026-12-09
 
 ### Added

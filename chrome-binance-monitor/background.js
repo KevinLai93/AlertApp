@@ -1,6 +1,7 @@
 const DEFAULT_CONFIG = {
   enabled: true,
   hourlySnapshotEnabled: true,
+  recordIntervalMinutes: 60,
   autoRefreshMinutes: 30,
   webhookUrl: 'http://localhost:3000/api/v1/webhooks/wh_a958a8a4425154df85450bc4c0a4b1b1',
   backendBaseUrl: 'http://localhost:3000',
@@ -21,10 +22,12 @@ async function ensureConfig() {
 
 async function setupAlarms() {
   const cfg = await ensureConfig();
-  chrome.alarms.create('hourly_profit_snapshot', { periodInMinutes: 60 });
+  const recordMin = Math.max(1, Number(cfg.recordIntervalMinutes ?? 60));
+  chrome.alarms.create('hourly_profit_snapshot', { delayInMinutes: recordMin, periodInMinutes: recordMin });
   const refreshMin = Number(cfg.autoRefreshMinutes ?? 30);
   if (refreshMin > 0) {
-    chrome.alarms.create('auto_refresh_binance', { periodInMinutes: Math.max(5, refreshMin) });
+    const interval = Math.max(1, refreshMin);
+    chrome.alarms.create('auto_refresh_binance', { delayInMinutes: interval, periodInMinutes: interval });
   } else {
     await chrome.alarms.clear('auto_refresh_binance');
   }
@@ -41,7 +44,7 @@ chrome.runtime.onStartup.addListener(() => {
 });
 
 chrome.storage.onChanged.addListener((changes) => {
-  if (changes.autoRefreshMinutes) {
+  if (changes.autoRefreshMinutes || changes.recordIntervalMinutes) {
     setupAlarms();
   }
 });
@@ -57,10 +60,13 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 });
 
 async function refreshBinanceTab() {
-  const tabs = await chrome.tabs.query({ url: 'https://www.binance.com/*' });
-  const targetTab = tabs.find((t) => t.active) || tabs[0];
+  const tabs = await chrome.tabs.query({ url: ['https://www.binance.com/*', 'https://*.binance.com/*'] });
+  const targetTab = tabs.find((t) => t.active && /futures|trading-bots/i.test(t.url || '')) ||
+    tabs.find((t) => /futures|trading-bots/i.test(t.url || '')) ||
+    tabs[0];
   if (targetTab?.id) {
     await chrome.tabs.reload(targetTab.id);
+    await chrome.storage.local.set({ lastAutoRefreshAt: new Date().toISOString() });
   }
 }
 
@@ -117,7 +123,12 @@ async function captureHourlySnapshot({ manual }) {
   );
 
   // 純數據紀錄（不依賴截圖），背景或最小化時皆可穩定執行
-  const baseUrl = (cfg.backendBaseUrl || 'http://localhost:3000').replace(/\/$/, '');
+  let baseUrl = (cfg.backendBaseUrl || 'http://localhost:3000').replace(/\/$/, '');
+  if (cfg.webhookUrl) {
+    try {
+      baseUrl = new URL(cfg.webhookUrl).origin;
+    } catch {}
+  }
   const resp = await fetch(`${baseUrl}/api/v1/binance/snapshots`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

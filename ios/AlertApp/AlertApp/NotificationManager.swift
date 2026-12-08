@@ -54,34 +54,37 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
     /// 收到本地/遠端推播時（前景）立即啟動強制警報音
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
-        willPresent notification: UNNotification
-    ) async -> UNNotificationPresentationOptions {
-        await MainActor.run {
-            AlertAudioManager.shared.startAlarm()
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                AlertAudioManager.shared.startAlarm()
+            }
+            completionHandler([.banner, .list, .sound])
         }
-        return [.banner, .list, .sound]
     }
 
     /// 使用者點擊通知或鎖定畫面的「確認解除警報」
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
-        didReceive response: UNNotificationResponse
-    ) async {
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
         let userInfo = response.notification.request.content.userInfo
         let alertId = userInfo["alertId"] as? String
+        let actionId = response.actionIdentifier
 
-        await MainActor.run {
-            // 點擊通知進入查看或點擊確認解除時，立即停止響鈴並復原手機音量
-            AlertAudioManager.shared.stopAlarm()
-            if response.actionIdentifier == "ACK_ACTION", let alertId {
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
                 AlertAudioManager.shared.stopAlarm()
-                Task {
-                    await AlertServiceClient.shared.acknowledgeAlert(alertId: alertId)
+                if actionId == "ACK_ACTION", let alertId {
+                    Task {
+                        await AlertServiceClient.shared.acknowledgeAlert(alertId: alertId)
+                    }
                 }
-            } else {
-                // 點開通知進入 App，若尚未解除則持續響鈴直到按確認
-                AlertAudioManager.shared.startAlarm()
             }
+            completionHandler()
         }
     }
 

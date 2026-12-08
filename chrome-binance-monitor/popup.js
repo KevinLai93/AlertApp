@@ -1,6 +1,7 @@
 const FIELDS = [
   'enabled',
   'hourlySnapshotEnabled',
+  'recordIntervalMinutes',
   'autoRefreshMinutes',
   'webhookUrl',
   'riskThreshold',
@@ -46,13 +47,20 @@ async function load() {
     'contractThresholds',
     'lastStatus',
     'hourlyLogs',
+    'lastAutoRefreshAt',
   ]);
 
   document.getElementById('enabled').checked = data.enabled ?? true;
   document.getElementById('hourlySnapshotEnabled').checked = data.hourlySnapshotEnabled ?? true;
+  document.getElementById('recordIntervalMinutes').value = data.recordIntervalMinutes ?? 60;
   document.getElementById('autoRefreshMinutes').value = data.autoRefreshMinutes ?? 30;
   document.getElementById('webhookUrl').value =
     data.webhookUrl || 'http://localhost:3000/api/v1/webhooks/wh_a958a8a4425154df85450bc4c0a4b1b1';
+  try {
+    const origin = new URL(document.getElementById('webhookUrl').value).origin;
+    const overviewLink = document.querySelector('a[href="http://localhost:3000"]');
+    if (overviewLink) overviewLink.href = origin;
+  } catch {}
   document.getElementById('riskThreshold').value = data.riskThreshold ?? 2.5;
   document.getElementById('pollIntervalSec').value = data.pollIntervalSec ?? 5;
   document.getElementById('cooldownSec').value = data.cooldownSec ?? 180;
@@ -100,16 +108,21 @@ async function load() {
 
   const hourlyBox = document.getElementById('hourlyBox');
   const logs = data.hourlyLogs || [];
+  const refreshLine = data.lastAutoRefreshAt
+    ? `<div style="color:#94a3b8;font-size:10.5px;margin-bottom:4px;">上次自動重整：${new Date(data.lastAutoRefreshAt).toLocaleString()}</div>`
+    : '';
   if (logs.length === 0) {
-    hourlyBox.textContent = '尚無紀錄，可點「立即截圖紀錄盈虧」測試。';
+    hourlyBox.innerHTML = `${refreshLine}尚無紀錄，可點「立即紀錄盈虧」測試。`;
   } else {
-    hourlyBox.innerHTML = logs
-      .slice(0, 8)
-      .map((l) => {
-        const t = new Date(l.capturedAt).toLocaleString();
-        return `<div>[${t}] 總已配對：<strong class="ok">${l.totalMatchedProfit >= 0 ? '+' : ''}${l.totalMatchedProfit} USDT</strong> ${l.hasScreenshot ? '📸' : ''}</div>`;
-      })
-      .join('');
+    hourlyBox.innerHTML =
+      refreshLine +
+      logs
+        .slice(0, 8)
+        .map((l) => {
+          const t = new Date(l.capturedAt).toLocaleString();
+          return `<div>[${t}] 總已配對：<strong class="ok">${l.totalMatchedProfit >= 0 ? '+' : ''}${l.totalMatchedProfit} USDT</strong></div>`;
+        })
+        .join('');
   }
 }
 
@@ -136,6 +149,7 @@ document.getElementById('saveBtn').addEventListener('click', async () => {
   await chrome.storage.local.set({
     enabled: document.getElementById('enabled').checked,
     hourlySnapshotEnabled: document.getElementById('hourlySnapshotEnabled').checked,
+    recordIntervalMinutes: Math.max(1, parseInt(document.getElementById('recordIntervalMinutes').value, 10) || 60),
     autoRefreshMinutes: Math.max(0, parseInt(document.getElementById('autoRefreshMinutes').value, 10) || 0),
     webhookUrl: document.getElementById('webhookUrl').value.trim(),
     riskThreshold: parseFloat(document.getElementById('riskThreshold').value) || 2.5,

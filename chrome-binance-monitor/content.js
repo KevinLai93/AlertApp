@@ -51,6 +51,20 @@
     el.textContent = text;
   }
 
+  function safeSendMessage(msg) {
+    try {
+      if (!chrome.runtime?.id) {
+        if (timerId) clearInterval(timerId);
+        updateBadge('🔄 AlertApp 擴充套件已更新，請重新整理此分頁');
+        return;
+      }
+      chrome.runtime.sendMessage(msg)?.catch?.(() => {});
+    } catch {
+      if (timerId) clearInterval(timerId);
+      updateBadge('🔄 AlertApp 擴充套件已更新，請重新整理此分頁');
+    }
+  }
+
   /**
    * 透過 TreeWalker 將節點內所有文字節點以空白串接，避免相鄰 div 的數字黏在一起
    */
@@ -489,7 +503,7 @@
 
       if (grids.length === 0) {
         updateBadge('🟡 AlertApp 待機中（未偵測到運行中網格列表）');
-        chrome.runtime.sendMessage({
+        safeSendMessage({
           type: 'UPDATE_STATUS',
           payload: { updatedAt: new Date().toISOString(), grids: [], note: '未偵測到網格列表' },
         });
@@ -503,7 +517,7 @@
         return hitNumeric || hitText;
       });
 
-      chrome.runtime.sendMessage({
+      safeSendMessage({
         type: 'UPDATE_STATUS',
         payload: { updatedAt: new Date().toISOString(), grids },
       });
@@ -518,7 +532,7 @@
             g.currentPrice !== null
               ? `，現價 ${g.currentPrice}${g.positionPercent !== null ? ` (區間 ${g.positionPercent}% ${g.positionNote})` : ''}`
               : '';
-          chrome.runtime.sendMessage({
+          safeSendMessage({
             type: 'TRIGGER_ALERT',
             payload: {
               dedupeKey: `grid:${g.id}`,

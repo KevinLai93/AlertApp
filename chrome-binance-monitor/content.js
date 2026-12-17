@@ -150,20 +150,20 @@
       // 若抽屜已關閉被隱藏（display: none / visibility: hidden），直接跳過
       const style = window.getComputedStyle(el);
       if (style.display === 'none' || style.visibility === 'hidden') return false;
-      const t = extractSpacedText(el).slice(0, 15000);
+      const t = extractSpacedText(el).slice(0, 40000);
       return (
-        /開倉價格|起始價格|开仓价格|Entry\s*Price/i.test(t) &&
-        /預估強平|強平價格|強平價|標記價格|Mark\s*Price/i.test(t)
+        /開倉價格|起始價格|網格起始價格|开仓价格|Entry\s*Price/i.test(t) &&
+        /預估強平|強平價格|強平價|標記價格|Mark\s*Price|價格範圍|价格范围|Price\s*Range|策略號碼|網格詳情/i.test(t)
       );
     });
     const isDetailPage = /strategyId=/i.test(location.href);
     const targetRoot = modal || (isDetailPage ? document.querySelector('main, #__APP') : null);
     if (!targetRoot || targetRoot === document.body) return null;
 
-    // 讀取抽屜前 15000 字元（涵蓋盈虧與倉位卡片，仍遠小於整頁）
-    const bodyText = extractSpacedText(targetRoot).slice(0, 15000).replace(/\s+/g, ' ').trim();
+    // 讀取抽屜前 40000 字元（涵蓋盈虧、倉位與底部網格詳情）
+    const bodyText = extractSpacedText(targetRoot).slice(0, 40000).replace(/\s+/g, ' ').trim();
     const isDetailOpen =
-      /開倉價格|起始價格|預估強平價|預估強平價格|網格詳情|策略詳情|Grid Details|Strategy ID|訂單編號/i.test(bodyText) &&
+      /開倉價格|起始價格|網格起始價格|預估強平價|預估強平價格|網格詳情|策略詳情|Grid Details|Strategy ID|訂單編號|策略號碼/i.test(bodyText) &&
       /價格範圍|价格范围|Price Range|標記價格|預估強平/i.test(bodyText);
     if (!isDetailOpen) return null;
 
@@ -173,7 +173,7 @@
     const symbol = symbolMatch[1].toUpperCase();
     const range = parsePriceRange(bodyText);
 
-    const idMatch = bodyText.match(/(?:策略\s*ID|訂單編號|Strategy\s*ID|Order\s*ID)\s*[:：]?\s*([0-9]{6,})/i);
+    const idMatch = bodyText.match(/(?:策略\s*ID|策略號碼|策略号码|訂單編號|Strategy\s*ID|Order\s*ID)\s*[:：]?\s*([0-9]{6,})/i);
     const startMatch = bodyText.match(
       /(?:起始價格|起始价格|開倉價格|開單價格|開倉價|開倉均價|觸發價格|觸發價|Entry\s*Price|Initial\s*Price)(?:\s*\([^)]*\))?\s*[:：]?\s*([0-9,]+(?:\.[0-9]+)?)/i
     );
@@ -193,12 +193,16 @@
 
     let matchedCacheKey = explicitCacheKey;
     const timeMatch = bodyText.match(/(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})/);
+    if (!matchedCacheKey && idMatch) {
+      const byId = candidateGrids.find((g) => g.strategyId === idMatch[1]);
+      if (byId) matchedCacheKey = byId.cacheKey;
+      else {
+        matchedCacheKey = Object.keys(gridDetailsCache).find((k) => gridDetailsCache[k]?.strategyId === idMatch[1]) || null;
+      }
+    }
     if (!matchedCacheKey && timeMatch) {
       const byTime = candidateGrids.find((g) => g.symbol === symbol && g.createdTime === timeMatch[1]);
       if (byTime) matchedCacheKey = byTime.cacheKey;
-    }
-    if (!matchedCacheKey && idMatch) {
-      matchedCacheKey = Object.keys(gridDetailsCache).find((k) => gridDetailsCache[k]?.strategyId === idMatch[1]) || null;
     }
     if (!matchedCacheKey && range) {
       const matchedGrid =

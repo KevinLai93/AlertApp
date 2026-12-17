@@ -69,26 +69,31 @@ struct ContentView: View {
                             Text("目前沒有警示紀錄")
                                 .foregroundStyle(.secondary)
                         } else {
-                            ForEach(client.alerts) { alert in
-                                VStack(alignment: .leading, spacing: 4) {
-                                    HStack {
+                            TimelineView(.periodic(from: .now, by: 30)) { context in
+                                ForEach(client.alerts) { alert in
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        HStack {
+                                            Text(alert.formattedTimeWithRelative(now: context.date))
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                            Spacer()
+                                            Text(alert.acknowledged ? "已確認" : "未確認")
+                                                .font(.caption)
+                                                .padding(.horizontal, 8)
+                                                .padding(.vertical, 2)
+                                                .background(alert.acknowledged ? Color.green.opacity(0.2) : Color.red.opacity(0.2))
+                                                .clipShape(Capsule())
+                                        }
                                         Text(alert.title)
                                             .font(.headline)
-                                        Spacer()
-                                        Text(alert.acknowledged ? "已確認" : "未確認")
-                                            .font(.caption)
-                                            .padding(.horizontal, 8)
-                                            .padding(.vertical, 2)
-                                            .background(alert.acknowledged ? Color.green.opacity(0.2) : Color.red.opacity(0.2))
-                                            .clipShape(Capsule())
+                                        Text(alert.message)
+                                            .font(.subheadline)
+                                        Text("來源: \(alert.source)")
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
                                     }
-                                    Text(alert.message)
-                                        .font(.subheadline)
-                                    Text("來源: \(alert.source) • \(alert.createdAt)")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
+                                    .padding(.vertical, 4)
                                 }
-                                .padding(.vertical, 4)
                             }
                         }
                     }

@@ -12,6 +12,7 @@ const DEFAULT_CONFIG = {
 };
 
 const lastAlertByKey = new Map();
+let lastHeartbeatSentAt = 0;
 
 async function ensureConfig() {
   const current = await chrome.storage.local.get(Object.keys(DEFAULT_CONFIG));
@@ -79,6 +80,9 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
   if (msg.type === 'UPDATE_STATUS') {
     chrome.storage.local.set({ lastStatus: msg.payload });
+    if (Array.isArray(msg.payload?.grids) && msg.payload.grids.length > 0) {
+      maybeSendHeartbeat();
+    }
     sendResponse({ ok: true });
     return false;
   }
@@ -90,6 +94,22 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
   return false;
 });
+
+async function maybeSendHeartbeat() {
+  const now = Date.now();
+  if (now - lastHeartbeatSentAt < 5 * 60 * 1000) return;
+  lastHeartbeatSentAt = now;
+  try {
+    const cfg = await ensureConfig();
+    let baseUrl = (cfg.backendBaseUrl || 'http://localhost:3000').replace(/\/$/, '');
+    if (cfg.webhookUrl) {
+      try {
+        baseUrl = new URL(cfg.webhookUrl).origin;
+      } catch {}
+    }
+    await fetch(`${baseUrl}/api/v1/binance/heartbeat`, { method: 'POST' });
+  } catch {}
+}
 
 async function captureHourlySnapshot({ manual }) {
   const cfg = await ensureConfig();

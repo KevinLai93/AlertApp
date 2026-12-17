@@ -195,3 +195,31 @@ test('API alert trigger enforces X-API-Key and dispatches to IoT HTTP webhook', 
   }
 });
 
+test('Mail config masks password and Binance heartbeat responds ok', async () => {
+  const ctx = await startTestServer();
+  try {
+    const putRes = await fetch(`${ctx.baseUrl}/api/v1/mail/config`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        enabled: true,
+        smtpHost: 'smtp.gmail.com',
+        smtpPort: 465,
+        smtpUser: 'test@gmail.com',
+        smtpPass: 'secret-app-pass',
+        toEmails: 'dest@gmail.com',
+        binanceStaleMinutes: 30,
+      }),
+    });
+    assert.equal(putRes.status, 200);
+    const putData = (await putRes.json()) as { config: { smtpPass: string; binanceStaleMinutes: number } };
+    assert.equal(putData.config.smtpPass, '******');
+    assert.equal(putData.config.binanceStaleMinutes, 30);
+
+    const hbRes = await fetch(`${ctx.baseUrl}/api/v1/binance/heartbeat`, { method: 'POST' });
+    assert.equal(hbRes.status, 200);
+  } finally {
+    await ctx.close();
+  }
+});
+

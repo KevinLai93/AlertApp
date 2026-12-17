@@ -32,6 +32,12 @@ final class AlertServiceClient: ObservableObject {
     private var webSocketTask: URLSessionWebSocketTask?
     private var reconnectTask: Task<Void, Never>?
     private var pingTask: Task<Void, Never>?
+    private lazy var wsSession: URLSession = {
+        let cfg = URLSessionConfiguration.default
+        cfg.waitsForConnectivity = true
+        cfg.timeoutIntervalForResource = 0
+        return URLSession(configuration: cfg)
+    }()
 
     private init() {
         self.serverBaseURL = UserDefaults.standard.string(forKey: "serverBaseURL") ?? "https://alert.euf-api.com"
@@ -115,7 +121,7 @@ final class AlertServiceClient: ObservableObject {
             return
         }
 
-        let task = URLSession.shared.webSocketTask(with: url)
+        let task = wsSession.webSocketTask(with: url)
         self.webSocketTask = task
         self.isConnected = false
         task.resume()

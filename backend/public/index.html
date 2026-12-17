@@ -240,6 +240,58 @@
       </table>
     </div>
 
+    <!-- Mail Watchdog Settings -->
+    <div class="card full">
+      <h2>📧 異常寄信通知設定（手機離線 / 幣安超過 30 分鐘無資料）</h2>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;">
+        <div>
+          <label>啟用異常寄信通知</label>
+          <select id="mailEnabled">
+            <option value="false">停用</option>
+            <option value="true">啟用</option>
+          </select>
+        </div>
+        <div>
+          <label>SMTP Host（Gmail 為 smtp.gmail.com）</label>
+          <input id="smtpHost" placeholder="smtp.gmail.com" />
+        </div>
+        <div>
+          <label>SMTP Port</label>
+          <input id="smtpPort" type="number" placeholder="465" />
+        </div>
+        <div>
+          <label>寄件人帳號 (SMTP User)</label>
+          <input id="smtpUser" placeholder="you@gmail.com" />
+        </div>
+        <div>
+          <label>應用程式密碼 (App Password)</label>
+          <input id="smtpPass" type="password" placeholder="Gmail 請填 16 位應用程式密碼" />
+        </div>
+        <div>
+          <label>收件人信箱（多個用逗號分隔）</label>
+          <input id="mailTo" placeholder="receiver@gmail.com" />
+        </div>
+        <div>
+          <label>手機離線通知門檻（分鐘）</label>
+          <input id="offlineMinutes" type="number" min="1" value="2" />
+        </div>
+        <div>
+          <label>幣安無資料通知門檻（分鐘）</label>
+          <input id="binanceStaleMinutes" type="number" min="1" value="30" />
+        </div>
+        <div>
+          <label>重複寄信冷卻（分鐘）</label>
+          <input id="mailCooldownMinutes" type="number" min="1" value="30" />
+        </div>
+      </div>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px;">
+        <button onclick="saveMailConfig()">儲存寄信設定</button>
+        <button class="secondary" onclick="sendTestMail()">📨 發送測試信</button>
+        <span id="watchdogStatus" style="font-size:0.82rem;color:var(--muted);margin-top:10px;"></span>
+      </div>
+      <div id="mailLogsBox" style="font-size:0.78rem;color:var(--muted);margin-top:10px;"></div>
+    </div>
+
     <!-- Binance Hourly Profit Snapshots -->
     <div class="card full">
       <h2>📊 幣安網格每小時盈虧截圖紀錄（僅看已配對利潤）</h2>
@@ -436,9 +488,62 @@
       }).join('') || '<tr><td colspan="4" style="color:var(--muted)">尚無每小時截圖紀錄</td></tr>';
     }
 
+    async function loadMailConfig() {
+      const res = await fetch('/api/v1/mail/config');
+      const data = await res.json();
+      const c = data.config || {};
+      document.getElementById('mailEnabled').value = c.enabled ? 'true' : 'false';
+      document.getElementById('smtpHost').value = c.smtpHost || 'smtp.gmail.com';
+      document.getElementById('smtpPort').value = c.smtpPort || 465;
+      document.getElementById('smtpUser').value = c.smtpUser || '';
+      document.getElementById('smtpPass').value = c.smtpPass || '';
+      document.getElementById('mailTo').value = c.toEmails || '';
+      document.getElementById('offlineMinutes').value = c.offlineMinutes || 2;
+      document.getElementById('binanceStaleMinutes').value = c.binanceStaleMinutes || 30;
+      document.getElementById('mailCooldownMinutes').value = c.cooldownMinutes || 30;
+
+      const s = data.status;
+      if (s) {
+        const binanceTime = s.lastBinanceDataAt ? new Date(s.lastBinanceDataAt).toLocaleString() : '尚未收到';
+        document.getElementById('watchdogStatus').textContent =
+          `iOS 在線：${s.onlineIosCount}/${s.iosDeviceCount} | 最後幣安資料：${binanceTime}`;
+        const logsHtml = (s.recentLogs || []).map(l =>
+          `<div>[${new Date(l.at).toLocaleString()}] ${l.subject} -> <strong>${l.status}</strong> (${l.detail})</div>`
+        ).join('');
+        document.getElementById('mailLogsBox').innerHTML = logsHtml;
+      }
+    }
+
+    async function saveMailConfig() {
+      const body = {
+        enabled: document.getElementById('mailEnabled').value === 'true',
+        smtpHost: document.getElementById('smtpHost').value.trim(),
+        smtpPort: Number(document.getElementById('smtpPort').value) || 465,
+        smtpUser: document.getElementById('smtpUser').value.trim(),
+        smtpPass: document.getElementById('smtpPass').value,
+        toEmails: document.getElementById('mailTo').value.trim(),
+        offlineMinutes: Number(document.getElementById('offlineMinutes').value) || 2,
+        binanceStaleMinutes: Number(document.getElementById('binanceStaleMinutes').value) || 30,
+        cooldownMinutes: Number(document.getElementById('mailCooldownMinutes').value) || 30,
+      };
+      await fetch('/api/v1/mail/config', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      await loadMailConfig();
+      alert('✅ 已儲存寄信設定');
+    }
+
+    async function sendTestMail() {
+      const res = await fetch('/api/v1/mail/test', { method: 'POST' });
+      const data = await res.json();
+      alert(data.ok ? `✅ 測試信已寄出！(${data.detail})` : `❌ 寄信失敗：${data.detail}`);
+    }
+
     async function refreshAll() {
       await loadProjects();
-      await Promise.all([loadDevices(), loadAlerts(), loadSnapshots()]);
+      await Promise.all([loadDevices(), loadAlerts(), loadSnapshots(), loadMailConfig()]);
     }
 
     document.getElementById('projectSelect').addEventListener('change', () => {

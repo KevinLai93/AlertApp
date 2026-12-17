@@ -4,6 +4,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AlertStore } from './store.js';
 import { AnalyticsDb } from './analyticsDb.js';
+import { MailerService } from './mailer.js';
+import { WatchdogService } from './watchdog.js';
 import { WsHub } from './wsHub.js';
 import { ApnsDispatcher } from './dispatchers/apns.js';
 import { IoTDispatcher } from './dispatchers/iot.js';
@@ -28,10 +30,13 @@ analyticsDb.init().catch((err) => {
 
 const server = http.createServer();
 const wsHub = new WsHub(server, store);
+const mailer = new MailerService(store);
+const watchdog = new WatchdogService(store, wsHub, mailer);
+watchdog.start(60_000);
 const apns = new ApnsDispatcher();
 const iot = new IoTDispatcher(wsHub);
 const alertService = new AlertService(store, wsHub, apns, iot);
-const app = createApp({ store, wsHub, alertService, analyticsDb });
+const app = createApp({ store, wsHub, alertService, analyticsDb, mailer, watchdog });
 
 server.on('request', app);
 
@@ -44,6 +49,7 @@ server.listen(PORT, '0.0.0.0', () => {
 });
 
 process.on('SIGINT', () => {
+  watchdog.stop();
   iot.close();
   wsHub.close();
   store.close();

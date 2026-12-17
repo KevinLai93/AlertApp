@@ -88,15 +88,25 @@
         node.startTime !== undefined ||
         startPrice !== null)
     ) {
+      const toNum = (v) => (v !== undefined && v !== null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
       out.push({
         strategyId: String(id),
         symbol: String(symbol).toUpperCase(),
+        direction: node.direction ?? node.strategyDirection ?? null,
+        leverage: node.leverage ?? null,
         createTime: node.createTime ?? node.createdTime ?? node.insertTime ?? node.startTime ?? null,
-        investedMargin: node.initialValue ?? node.initialMargin ?? node.margin ?? node.investAmount ?? null,
-        lowPrice: node.lowerLimit ?? node.lowerPrice ?? node.gridLowerLimit ?? null,
-        highPrice: node.upperLimit ?? node.upperPrice ?? node.gridUpperLimit ?? null,
+        investedMargin: toNum(node.initialValue ?? node.initialMargin ?? node.margin ?? node.investAmount),
+        lowPrice: toNum(node.lowerLimit ?? node.lowerPrice ?? node.gridLowerLimit),
+        highPrice: toNum(node.upperLimit ?? node.upperPrice ?? node.gridUpperLimit),
         startPrice,
         liquidationPrice,
+        matchedProfit: toNum(node.matchedPnl ?? node.matchedProfit ?? node.gridProfit),
+        totalProfit: toNum(node.totalPnl ?? node.totalProfit ?? node.pnl),
+        unmatchedProfit: toNum(node.unmatchedPnl ?? node.unrealizedPnl ?? node.unmatchedProfit),
+        fundingFee: toNum(node.fundingFee ?? node.totalFundingFee),
+        matchedCount: toNum(node.matchedCount ?? node.totalMatchedCount ?? node.filledCount ?? node.tradeCount),
+        riskValue: toNum(node.riskRatio ?? node.riskRate ?? node.botRiskRatio),
+        status: node.strategyStatus ?? node.status ?? null,
       });
     }
 

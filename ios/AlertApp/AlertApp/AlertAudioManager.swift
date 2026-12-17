@@ -51,6 +51,27 @@ final class AlertAudioManager: ObservableObject {
         } else {
             self.isBackgroundKeepAliveEnabled = UserDefaults.standard.bool(forKey: "bgKeepAliveEnabled")
         }
+
+        NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let self,
+                  let info = notification.userInfo,
+                  let typeVal = info[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: typeVal),
+                  type == .ended else { return }
+            Task { @MainActor in
+                if !self.isRinging && self.isBackgroundKeepAliveEnabled {
+                    self.keepAlivePlayer = nil
+                    self.startBackgroundKeepAlive()
+                }
+                if !AlertServiceClient.shared.isConnected {
+                    AlertServiceClient.shared.connectWebSocket()
+                }
+            }
+        }
     }
 
     func syncBackgroundKeepAlive() {
@@ -116,7 +137,7 @@ final class AlertAudioManager: ObservableObject {
             let silentData = Self.generateSilentWavData(durationSeconds: 1.0)
             let player = try AVAudioPlayer(data: silentData)
             player.numberOfLoops = -1
-            player.volume = 0.0
+            player.volume = 0.001
             player.prepareToPlay()
             player.play()
             self.keepAlivePlayer = player

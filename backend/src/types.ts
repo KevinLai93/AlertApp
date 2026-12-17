@@ -115,3 +115,15 @@ export interface BinanceSnapshot {
   createdAt: string;
 }
 
+export interface MailConfig {
+  enabled: boolean;
+  smtpHost: string;
+  smtpPort: number;
+  smtpUser: string;
+  smtpPass: string;
+  toEmails: string;
+  offlineMinutes: number;
+  binanceStaleMinutes: number;
+  cooldownMinutes: number;
+}
+

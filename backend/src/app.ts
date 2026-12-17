@@ -3,6 +3,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AlertStore } from './store.js';
 import type { AnalyticsDb } from './analyticsDb.js';
+import type { MailerService } from './mailer.js';
+import type { WatchdogService } from './watchdog.js';
 import type { WsHub } from './wsHub.js';
 import type { AlertService } from './alertService.js';
 import type { AlertSeverity, DeviceKind, IoTTransport, PushMode } from './types.js';
@@ -54,8 +56,10 @@ export function createApp(deps: {
   wsHub: WsHub;
   alertService: AlertService;
   analyticsDb?: AnalyticsDb;
+  mailer?: MailerService;
+  watchdog?: WatchdogService;
 }) {
-  const { store, wsHub, alertService, analyticsDb } = deps;
+  const { store, wsHub, alertService, analyticsDb, mailer, watchdog } = deps;
   const app = express();
 
   app.use(express.json({ limit: '15mb' }));
@@ -238,6 +242,7 @@ export function createApp(deps: {
       grids,
       screenshotBase64: typeof screenshotBase64 === 'string' ? screenshotBase64 : undefined,
     });
+    watchdog?.markBinanceAlive(snapshot.capturedAt);
     if (analyticsDb?.isConfigured()) {
       try {
         await analyticsDb.recordBatch({
@@ -302,6 +307,56 @@ export function createApp(deps: {
       return;
     }
     res.sendFile(path.join(store.snapshotsDir, snap.screenshotFile));
+  });
+
+  app.post('/api/v1/binance/heartbeat', (_req, res) => {
+    watchdog?.markBinanceAlive();
+    res.json({ ok: true, timestamp: new Date().toISOString() });
+  });
+
+  // --- Mail & Watchdog Settings ---
+  app.get('/api/v1/mail/config', (_req, res) => {
+    const cfg = store.getMailConfig();
+    res.json({
+      config: {
+        ...cfg,
+        smtpPass: cfg.smtpPass ? '******' : '',
+      },
+      status: watchdog?.getStatus() ?? null,
+    });
+  });
+
+  app.put('/api/v1/mail/config', (req, res) => {
+    const body = req.body ?? {};
+    const saved = store.saveMailConfig({
+      enabled: typeof body.enabled === 'boolean' ? body.enabled : undefined,
+      smtpHost: typeof body.smtpHost === 'string' ? body.smtpHost.trim() : undefined,
+      smtpPort: body.smtpPort !== undefined ? Number(body.smtpPort) : undefined,
+      smtpUser: typeof body.smtpUser === 'string' ? body.smtpUser.trim() : undefined,
+      smtpPass: typeof body.smtpPass === 'string' ? body.smtpPass : undefined,
+      toEmails: typeof body.toEmails === 'string' ? body.toEmails.trim() : undefined,
+      offlineMinutes: body.offlineMinutes !== undefined ? Number(body.offlineMinutes) : undefined,
+      binanceStaleMinutes: body.binanceStaleMinutes !== undefined ? Number(body.binanceStaleMinutes) : undefined,
+      cooldownMinutes: body.cooldownMinutes !== undefined ? Number(body.cooldownMinutes) : undefined,
+    });
+    res.json({
+      config: {
+        ...saved,
+        smtpPass: saved.smtpPass ? '******' : '',
+      },
+    });
+  });
+
+  app.post('/api/v1/mail/test', async (_req, res) => {
+    if (!mailer) {
+      res.status(500).json({ ok: false, detail: 'Mailer not initialized' });
+      return;
+    }
+    const result = await mailer.sendEmail(
+      '✅ [AlertApp] 測試寄信通知',
+      `這是一封來自 AlertApp 管理平台的測試信。\n\n當手機離線或幣安監控超過設定時間未收到資料時，系統會自動寄信通知你。\n時間：${new Date().toLocaleString()}`
+    );
+    res.status(result.ok ? 200 : 400).json(result);
   });
 
   return app;

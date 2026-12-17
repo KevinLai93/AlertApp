@@ -12,6 +12,8 @@
   let cacheReady = false;
   let lastActiveDetailId = null;
   let lastExtractedGrids = [];
+  let seenGridsMap = new Map();
+  let scrollScanTimer = null;
   let attemptedDetailKeys = new Set();
   let lastAutoDetailAt = 0;
   let isAutoOpening = false;
@@ -383,11 +385,13 @@
       const runningDuration = durationMatch ? durationMatch[1] : null;
       const statusMatch = spaced.match(/(運作中|运行中|Working|Running|已終止|已停止|Terminated|Stopped)/i);
       const statusText = statusMatch ? statusMatch[1] : null;
-      if (statusText && /已終止|已停止|Terminated|Stopped/i.test(statusText)) return;
-
       const rowKey = row.getAttribute('data-row-key') || row.dataset?.rowKey || null;
       const domStrategyId = rowKey && /^[0-9]{6,}$/.test(rowKey) ? rowKey : null;
       const cacheKey = `${symbol}_${createdTime || range?.raw || idx}`;
+      if (statusText && /已終止|已停止|Terminated|Stopped/i.test(statusText)) {
+        seenGridsMap.delete(cacheKey);
+        return;
+      }
 
       const item = {
         id: cacheKey,
@@ -495,7 +499,20 @@
         return [];
       }
 
-      const rawGrids = extractGridRows();
+      const rawVisible = extractGridRows();
+      if (rawVisible.length > 0) {
+        const nowTs = Date.now();
+        for (const item of rawVisible) {
+          seenGridsMap.set(item.cacheKey, { ...item, _seenAt: nowTs });
+        }
+        // 移除超過 12 小時未在畫面上出現的舊項目
+        for (const [k, v] of seenGridsMap.entries()) {
+          if (nowTs - (v._seenAt || 0) > 12 * 3600 * 1000) {
+            seenGridsMap.delete(k);
+          }
+        }
+      }
+      const rawGrids = seenGridsMap.size > 0 ? Array.from(seenGridsMap.values()) : rawVisible;
       lastExtractedGrids = rawGrids;
       const grids = enrichWithBotDetails(rawGrids);
 
@@ -604,9 +621,25 @@
     const items = event.data.items || [];
     let changed = false;
     for (const item of items) {
+      if (item.status && /CANCEL|EXPIRE|STOP|TERMINAT|END|CLOSE/i.test(String(item.status))) {
+        continue;
+      }
       const low = item.lowPrice !== null && item.lowPrice !== undefined ? parseFloat(item.lowPrice) : null;
       const high = item.highPrice !== null && item.highPrice !== undefined ? parseFloat(item.highPrice) : null;
       const rangeStr = low !== null && high !== null ? `${low} - ${high}` : '';
+
+      let formattedTime = null;
+      if (item.createTime) {
+        const rawNum = Number(item.createTime);
+        const ms = Number.isFinite(rawNum) && rawNum > 0
+          ? (rawNum < 1e12 ? rawNum * 1000 : rawNum)
+          : Date.parse(String(item.createTime).replace(' ', 'T'));
+        if (Number.isFinite(ms) && ms > 0) {
+          const d = new Date(ms);
+          const pad = (n) => String(n).padStart(2, '0');
+          formattedTime = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+        }
+      }
 
       // 依序比對：createdTime (數字或字串) -> strategyId -> symbol+priceRange+investedMargin -> symbol+priceRange
       let cacheKey = '';
@@ -616,7 +649,6 @@
           ? (rawNum < 1e12 ? rawNum * 1000 : rawNum)
           : Date.parse(String(item.createTime).replace(' ', 'T'));
         if (Number.isFinite(ms) && ms > 0) {
-          // 容許畫面顯示時間與 API 時間戳差 10 秒內都能配對成功
           const byTime = lastExtractedGrids.find((g) => {
             if (g.symbol !== item.symbol || !g.createdTime) return false;
             const gMs = Date.parse(g.createdTime.replace(' ', 'T'));
@@ -650,7 +682,47 @@
         const byRange = lastExtractedGrids.find((g) => g.symbol === item.symbol && g.priceRange === rangeStr);
         if (byRange) cacheKey = byRange.cacheKey;
       }
-      if (!cacheKey) cacheKey = `${item.symbol}_${rangeStr}`;
+      if (!cacheKey) cacheKey = `${item.symbol}_${formattedTime || rangeStr || item.strategyId}`;
+
+      // 若清單 API 本身含有完整獲利/風險數據，直接同步到 seenGridsMap（就算畫面外未渲染 DOM 第 21~22 筆也能即時追蹤）
+      const hasApiMetrics =
+        item.matchedProfit !== null && item.matchedProfit !== undefined ||
+        item.riskValue !== null && item.riskValue !== undefined ||
+        item.totalProfit !== null && item.totalProfit !== undefined;
+
+      if (hasApiMetrics && item.symbol) {
+        const existingSeen = seenGridsMap.get(cacheKey);
+        const dirMap = { LONG: '做多', SHORT: '做空', NEUTRAL: '中性' };
+        const dirLabel = item.direction ? (dirMap[String(item.direction).toUpperCase()] || item.direction) : '';
+        const levLabel = item.leverage ? `${item.leverage}x` : '';
+        const contractLabel = existingSeen?.contract || `${item.symbol} 永續 ${dirLabel} ${levLabel}`.replace(/\s+/g, ' ').trim();
+        const mp = item.matchedProfit ?? existingSeen?.matchedProfit ?? 0;
+        const rv = item.riskValue ?? existingSeen?.riskValue ?? null;
+
+        seenGridsMap.set(cacheKey, {
+          ...(existingSeen || {}),
+          id: cacheKey,
+          cacheKey,
+          contract: contractLabel,
+          symbol: item.symbol,
+          createdTime: existingSeen?.createdTime || formattedTime,
+          domStrategyId: item.strategyId || existingSeen?.domStrategyId || null,
+          priceRange: existingSeen?.priceRange || rangeStr,
+          lowPrice: existingSeen?.lowPrice ?? low,
+          highPrice: existingSeen?.highPrice ?? high,
+          investedMargin: item.investedMargin ?? existingSeen?.investedMargin ?? null,
+          totalProfit: item.totalProfit ?? existingSeen?.totalProfit ?? null,
+          fundingFee: item.fundingFee ?? existingSeen?.fundingFee ?? null,
+          matchedProfit: mp,
+          unmatchedProfit: item.unmatchedProfit ?? existingSeen?.unmatchedProfit ?? null,
+          matchedCount: item.matchedCount ?? existingSeen?.matchedCount ?? null,
+          matchedProfitText: `${mp >= 0 ? '+' : ''}${mp} USDT`,
+          riskValue: rv,
+          riskText: rv !== null ? `${rv}` : (existingSeen?.riskText || '未顯示'),
+          _seenAt: Date.now(),
+        });
+        changed = true;
+      }
 
       const prev = gridDetailsCache[cacheKey] || {};
       const parsedStart =
@@ -709,8 +781,23 @@
         config.pollIntervalSec = Math.max(2, Number(config.pollIntervalSec.newValue) || 5);
         restartTimer();
       }
+      if (changes.lastStatus && !changes.lastStatus.newValue) {
+        seenGridsMap.clear();
+      }
       scanOnce();
     });
+
+    // 偵測使用者捲動虛擬列表時，立即補掃新出現的列（去抖 300ms）
+    document.addEventListener(
+      'scroll',
+      () => {
+        if (scrollScanTimer) clearTimeout(scrollScanTimer);
+        scrollScanTimer = setTimeout(() => {
+          scanOnce();
+        }, 300);
+      },
+      true
+    );
 
     restartTimer();
     scanOnce();

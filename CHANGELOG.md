@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.2.0] - 2026-12-18
+
+### Added & Changed
+- **後端警示平台 (`backend/`)**:
+  - 新增異常寄信通知服務（`src/mailer.ts`、`src/watchdog.ts`）：每 60 秒檢查 iOS 裝置離線時間與幣安資料最後更新時間，超過門檻即透過 SMTP 寄送異常通知（支援冷卻時間與恢復後自動重置）。
+  - 新增 `app_settings` 資料表與 `/api/v1/mail/config`、`/api/v1/mail/test`、`/api/v1/binance/heartbeat` API（`src/store.ts`、`src/app.ts`），並於 Web 主控台（`public/index.html`）加入寄信設定與測試信介面。
+- **Chrome 幣安網格監控擴充套件 (`chrome-binance-monitor/`)**:
+  - `background.js` 新增每 5 分鐘自動發送 `/api/v1/binance/heartbeat` 心跳至後端。
+  - `content.js` 與 `page_hook.js` 新增 `seenGridsMap` 累計快取、捲動掃描與 API 指標同步，支援完整追蹤超過 20 筆的虛擬列表網格並自動排除已停止項目。
+- **iOS AlertApp (`ios/AlertApp/`)**:
+  - 更換 App 圖示（`Assets.xcassets/`）。
+  - 加強音訊中斷恢復與背景保活自動重連 WebSocket 機制（`AlertAudioManager.swift`、`AlertServiceClient.swift`）。
+  - 警示清單第一行新增顯示發生時間與相對時間（多久前）（`AlertModels.swift`、`ContentView.swift`）。
+
 ## [1.1.0] - 2026-12-09
 
 ### Changed & Fixed

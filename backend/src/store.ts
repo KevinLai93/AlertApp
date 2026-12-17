@@ -11,6 +11,7 @@ import type {
   Device,
   DeviceKind,
   IoTTransport,
+  MailConfig,
   Project,
   PushMode,
 } from './types.js';
@@ -91,6 +92,12 @@ export class AlertStore {
         grids_json TEXT NOT NULL DEFAULT '[]',
         screenshot_file TEXT,
         created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS app_settings (
+        key TEXT PRIMARY KEY,
+        value_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL
       );
     `);
   }
@@ -448,6 +455,55 @@ export class AlertStore {
 
   close(): void {
     this.db.close();
+  }
+
+  getMailConfig(): MailConfig {
+    const defaults: MailConfig = {
+      enabled: process.env.MAIL_ENABLED === 'true',
+      smtpHost: process.env.SMTP_HOST ?? 'smtp.gmail.com',
+      smtpPort: Number(process.env.SMTP_PORT ?? 465) || 465,
+      smtpUser: process.env.SMTP_USER ?? '',
+      smtpPass: process.env.SMTP_PASS ?? '',
+      toEmails: process.env.MAIL_TO ?? '',
+      offlineMinutes: Number(process.env.MAIL_OFFLINE_MINUTES ?? 2) || 2,
+      binanceStaleMinutes: Number(process.env.MAIL_BINANCE_STALE_MINUTES ?? 30) || 30,
+      cooldownMinutes: Number(process.env.MAIL_COOLDOWN_MINUTES ?? 30) || 30,
+    };
+
+    const row = this.db.prepare('SELECT value_json FROM app_settings WHERE key = ?').get('mail_config') as
+      | { value_json: string }
+      | undefined;
+    if (!row) return defaults;
+    try {
+      const parsed = JSON.parse(row.value_json) as Partial<MailConfig>;
+      return { ...defaults, ...parsed };
+    } catch {
+      return defaults;
+    }
+  }
+
+  saveMailConfig(partial: Partial<MailConfig>): MailConfig {
+    const current = this.getMailConfig();
+    const next: MailConfig = {
+      ...current,
+      ...partial,
+      smtpPass:
+        partial.smtpPass && partial.smtpPass !== '******'
+          ? partial.smtpPass
+          : current.smtpPass,
+      smtpPort: Number(partial.smtpPort ?? current.smtpPort) || 465,
+      offlineMinutes: Math.max(1, Number(partial.offlineMinutes ?? current.offlineMinutes) || 2),
+      binanceStaleMinutes: Math.max(1, Number(partial.binanceStaleMinutes ?? current.binanceStaleMinutes) || 30),
+      cooldownMinutes: Math.max(1, Number(partial.cooldownMinutes ?? current.cooldownMinutes) || 30),
+    };
+    this.db
+      .prepare(
+        `INSERT INTO app_settings (key, value_json, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`
+      )
+      .run('mail_config', JSON.stringify(next), new Date().toISOString());
+    return next;
   }
 
   private mapProject = (r: Record<string, unknown>): Project => ({

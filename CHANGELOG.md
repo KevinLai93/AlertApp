@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.2.1] - 2026-12-18
+
+### Fixed
+- **Chrome 幣安網格監控擴充套件 (`chrome-binance-monitor/`)**:
+  - 強化 `content.js` 對 `Extension context invalidated` 的防呆保護（新增 `safeStorageSet` 與 `scanOnce()` 前的執行環境檢查）。
+  - 修正抽屜讀取功能（`extractDetailViewIfOpen()`）：擴大抽屜 DOM 容器選擇器、改用 `extractSpacedText()` 避免文字黏連、支援 `預估強平價` 關鍵字並補齊 `seenGridsMap` / 即時表格列比對。
+  - 清理 `popup.js` 內重複的 `clearCacheLink` 事件監聽器。
+
 ## [1.2.0] - 2026-12-18
 
 ### Added & Changed

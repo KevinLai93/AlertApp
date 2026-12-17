@@ -167,14 +167,7 @@ document.getElementById('snapshotBtn').addEventListener('click', () => {
   chrome.runtime.sendMessage({ type: 'CAPTURE_SNAPSHOT_NOW' }, (res) => {
     btn.textContent = '💾 立即紀錄盈虧';
     if (res?.ok) {
-      document.getElementById('clearCacheLink').addEventListener('click', async (e) => {
-  e.preventDefault();
-  await chrome.storage.local.remove(['gridDetailsCache', 'hourlyLogs', 'lastStatus', 'attemptedDetailKeys']);
-  load();
-  alert('✅ 已清除瀏覽器內的網格快取與紀錄，請重新整理幣安分頁。');
-});
-
-load();
+      load();
       alert(`✅ 已紀錄清單獲利！總已配對利潤：${res.totalMatchedProfit} USDT（共 ${res.gridCount} 筆）`);
     } else {
       alert(`❌ 失敗：${res?.error || '未知錯誤'}`);
@@ -195,14 +188,7 @@ document.getElementById('readDrawerBtn').addEventListener('click', async () => {
   chrome.tabs.sendMessage(target.id, { type: 'READ_OPEN_DRAWER_NOW' }, (res) => {
     btn.textContent = '📥 讀取目前抽屜';
     if (res?.ok && res?.detail) {
-      document.getElementById('clearCacheLink').addEventListener('click', async (e) => {
-  e.preventDefault();
-  await chrome.storage.local.remove(['gridDetailsCache', 'hourlyLogs', 'lastStatus', 'attemptedDetailKeys']);
-  load();
-  alert('✅ 已清除瀏覽器內的網格快取與紀錄，請重新整理幣安分頁。');
-});
-
-load();
+      load();
       alert(`✅ 已讀取 ${res.detail.symbol} 開倉價：${res.detail.startPrice ?? '未知'}`);
     } else {
       alert('未偵測到開啟中的網格明細抽屜，請先點開任一筆「查看明細」後再按。');

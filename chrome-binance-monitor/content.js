@@ -53,17 +53,32 @@
     el.textContent = text;
   }
 
+  function handleInvalidatedContext() {
+    if (timerId) clearInterval(timerId);
+    updateBadge('🔄 AlertApp 擴充套件已更新，請重新整理此分頁');
+  }
+
   function safeSendMessage(msg) {
     try {
       if (!chrome.runtime?.id) {
-        if (timerId) clearInterval(timerId);
-        updateBadge('🔄 AlertApp 擴充套件已更新，請重新整理此分頁');
+        handleInvalidatedContext();
         return;
       }
       chrome.runtime.sendMessage(msg)?.catch?.(() => {});
     } catch {
-      if (timerId) clearInterval(timerId);
-      updateBadge('🔄 AlertApp 擴充套件已更新，請重新整理此分頁');
+      handleInvalidatedContext();
+    }
+  }
+
+  function safeStorageSet(data) {
+    try {
+      if (!chrome.runtime?.id) {
+        handleInvalidatedContext();
+        return;
+      }
+      chrome.storage.local.set(data)?.catch?.(() => {});
+    } catch {
+      handleInvalidatedContext();
     }
   }
 
@@ -116,26 +131,39 @@
   }
 
   function extractDetailViewIfOpen(explicitCacheKey = null) {
-    // 嚴格只檢查彈窗/抽屜節點，並使用 textContent 避免觸發瀏覽器強制重排 (Layout Reflow)
+    // 嚴格只檢查彈窗/抽屜/body 直接子節點，並使用 TreeWalker 避免觸發瀏覽器強制重排 (Layout Reflow)
     const containers = Array.from(
-      document.querySelectorAll('[role="dialog"], .bn-modal-content, .bn-drawer-content')
+      document.querySelectorAll(
+        '[role="dialog"], .bn-modal-content, .bn-drawer-content, .bn-drawer, [class*="drawer"], [class*="Drawer"], body > div'
+      )
     );
     const modal = containers.find((el) => {
-      if (el === document.body || el === document.documentElement) return false;
+      if (
+        !el ||
+        el === document.body ||
+        el === document.documentElement ||
+        el.id === '__APP' ||
+        el.id === 'alertapp-monitor-badge'
+      ) {
+        return false;
+      }
       // 若抽屜已關閉被隱藏（display: none / visibility: hidden），直接跳過
       const style = window.getComputedStyle(el);
       if (style.display === 'none' || style.visibility === 'hidden') return false;
-      const t = (el.textContent || '').slice(0, 15000);
-      return /開倉價格|开仓价格|Entry Price/i.test(t) && /預估強平|強平價格|標記價格/i.test(t);
+      const t = extractSpacedText(el).slice(0, 15000);
+      return (
+        /開倉價格|起始價格|开仓价格|Entry\s*Price/i.test(t) &&
+        /預估強平|強平價格|強平價|標記價格|Mark\s*Price/i.test(t)
+      );
     });
     const isDetailPage = /strategyId=/i.test(location.href);
     const targetRoot = modal || (isDetailPage ? document.querySelector('main, #__APP') : null);
     if (!targetRoot || targetRoot === document.body) return null;
 
     // 讀取抽屜前 15000 字元（涵蓋盈虧與倉位卡片，仍遠小於整頁）
-    const bodyText = (targetRoot.textContent || '').slice(0, 15000).replace(/\s+/g, ' ').trim();
+    const bodyText = extractSpacedText(targetRoot).slice(0, 15000).replace(/\s+/g, ' ').trim();
     const isDetailOpen =
-      /開倉價格|起始價格|預估強平價格|網格詳情|策略詳情|Grid Details|Strategy ID|訂單編號/i.test(bodyText) &&
+      /開倉價格|起始價格|預估強平價|預估強平價格|網格詳情|策略詳情|Grid Details|Strategy ID|訂單編號/i.test(bodyText) &&
       /價格範圍|价格范围|Price Range|標記價格|預估強平/i.test(bodyText);
     if (!isDetailOpen) return null;
 
@@ -156,10 +184,17 @@
       /(?:標記價格|标记价格|Mark\s*Price)(?:\s*\([^)]*\))?\s*[:：]?\s*([0-9,]+(?:\.[0-9]+)?)/i
     );
 
+    const candidateGrids =
+      lastExtractedGrids.length > 0
+        ? lastExtractedGrids
+        : seenGridsMap.size > 0
+          ? Array.from(seenGridsMap.values())
+          : extractGridRows();
+
     let matchedCacheKey = explicitCacheKey;
     const timeMatch = bodyText.match(/(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})/);
     if (!matchedCacheKey && timeMatch) {
-      const byTime = lastExtractedGrids.find((g) => g.symbol === symbol && g.createdTime === timeMatch[1]);
+      const byTime = candidateGrids.find((g) => g.symbol === symbol && g.createdTime === timeMatch[1]);
       if (byTime) matchedCacheKey = byTime.cacheKey;
     }
     if (!matchedCacheKey && idMatch) {
@@ -167,10 +202,10 @@
     }
     if (!matchedCacheKey && range) {
       const matchedGrid =
-        lastExtractedGrids.find(
+        candidateGrids.find(
           (g) => g.symbol === symbol && g.highPrice !== null && Math.abs(g.highPrice - range.high) < 0.5
         ) ||
-        lastExtractedGrids.find(
+        candidateGrids.find(
           (g) =>
             g.symbol === symbol &&
             g.lowPrice !== null &&
@@ -183,7 +218,7 @@
       }
     }
     if (!matchedCacheKey) {
-      matchedCacheKey = range ? `${symbol}_${range.raw}` : `${symbol}_`;
+      matchedCacheKey = timeMatch ? `${symbol}_${timeMatch[1]}` : range ? `${symbol}_${range.raw}` : `${symbol}_`;
     }
 
     const detail = {
@@ -191,6 +226,7 @@
       symbol,
       updatedAt: new Date().toISOString(),
     };
+    if (timeMatch) detail.createdTime = timeMatch[1];
     if (idMatch) detail.strategyId = idMatch[1];
     else if (lastActiveDetailId) detail.strategyId = lastActiveDetailId;
     if (startMatch) detail.startPrice = parseFloat(startMatch[1].replace(/,/g, ''));
@@ -206,7 +242,7 @@
         prev.currentPrice !== detail.currentPrice;
       if (changed) {
         gridDetailsCache[matchedCacheKey] = detail;
-        chrome.storage.local.set({ gridDetailsCache });
+        safeStorageSet({ gridDetailsCache });
         if (detail.startPrice) {
           updateBadge(`✅ 已取得 ${symbol} 開倉價格: ${detail.startPrice}`);
         }
@@ -317,7 +353,7 @@
     attemptedDetailKeys.add(cacheKey);
     lastAutoDetailAt = now;
     isAutoOpening = true;
-    chrome.storage.local.set({ attemptedDetailKeys: Array.from(attemptedDetailKeys) });
+    safeStorageSet({ attemptedDetailKeys: Array.from(attemptedDetailKeys) });
 
     try {
       updateBadge(`🔍 AlertApp 自動讀取 ${targetGrid.symbol} 明細（每 30 秒 1 筆）...`);
@@ -489,6 +525,10 @@
   }
 
   async function scanOnce() {
+    if (!chrome.runtime?.id) {
+      handleInvalidatedContext();
+      return [];
+    }
     if (isScanning) return [];
     isScanning = true;
     try {
@@ -752,7 +792,7 @@
       }
     }
     if (changed) {
-      chrome.storage.local.set({ gridDetailsCache });
+      safeStorageSet({ gridDetailsCache });
       scanOnce();
     }
   });

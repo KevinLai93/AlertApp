@@ -546,6 +546,15 @@
 
     let centralContractThresholds = {};
 
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
     function renderCentralContracts() {
       const box = document.getElementById('mcContractList');
       const entries = Object.entries(centralContractThresholds).sort((a, b) => a[0].localeCompare(b[0]));
@@ -616,23 +625,28 @@
     }
 
     async function saveCentralMonitorConfig() {
-      const body = {
-        enabled: document.getElementById('mcEnabled').value === 'true',
-        autoSnapshotEnabled: document.getElementById('mcAutoSnapshot').value === 'true',
-        riskThreshold: Number(document.getElementById('mcRiskThreshold').value) || 2.5,
-        contractThresholds: centralContractThresholds,
-        pollIntervalSec: Number(document.getElementById('mcPollSec').value) || 5,
-        cooldownSec: Number(document.getElementById('mcCooldownSec').value) || 180,
-        snapshotIntervalMinutes: Number(document.getElementById('mcSnapshotMin').value) || 60,
-        refreshIntervalMinutes: Math.max(0, Number(document.getElementById('mcRefreshMin').value) || 0),
-      };
-      await fetch('/api/v1/binance/config', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-      await loadCentralMonitorConfig();
-      alert('✅ 已儲存中控設定！各電腦的 Chrome 擴充套件將於 1 分鐘內自動同步套用。');
+      try {
+        const body = {
+          enabled: document.getElementById('mcEnabled').value === 'true',
+          autoSnapshotEnabled: document.getElementById('mcAutoSnapshot').value === 'true',
+          riskThreshold: Number(document.getElementById('mcRiskThreshold').value) || 2.5,
+          contractThresholds: centralContractThresholds,
+          pollIntervalSec: Number(document.getElementById('mcPollSec').value) || 5,
+          cooldownSec: Number(document.getElementById('mcCooldownSec').value) || 180,
+          snapshotIntervalMinutes: Number(document.getElementById('mcSnapshotMin').value) || 60,
+          refreshIntervalMinutes: Math.max(0, Number(document.getElementById('mcRefreshMin').value) || 0),
+        };
+        const res = await fetch('/api/v1/binance/config', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        await loadCentralMonitorConfig();
+        alert('✅ 已儲存中控設定！各電腦的 Chrome 擴充套件將於 1 分鐘內自動同步套用。');
+      } catch (err) {
+        alert(`❌ 儲存失敗：${err.message || err}`);
+      }
     }
 
     async function loadMailConfig() {

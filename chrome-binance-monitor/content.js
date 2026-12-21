@@ -549,16 +549,25 @@
       }
 
       const rawVisible = extractGridRows();
+      const nowTs = Date.now();
       if (rawVisible.length > 0) {
-        const nowTs = Date.now();
+        const visibleKeys = new Set(rawVisible.map((item) => item.cacheKey));
         for (const item of rawVisible) {
           seenGridsMap.set(item.cacheKey, { ...item, _seenAt: nowTs });
         }
-        // 移除超過 12 小時未在畫面上出現的舊項目
+        // 若畫面上總列數小於 18（無虛擬列表截斷），代表不在畫面上的都已被刪除/停止，立即移除
+        // 否則移除超過 15 分鐘未在畫面或 API 出現的項目
         for (const [k, v] of seenGridsMap.entries()) {
-          if (nowTs - (v._seenAt || 0) > 12 * 3600 * 1000) {
+          if (rawVisible.length < 18 && !visibleKeys.has(k)) {
+            seenGridsMap.delete(k);
+          } else if (nowTs - (v._seenAt || 0) > 15 * 60 * 1000) {
             seenGridsMap.delete(k);
           }
+        }
+      } else {
+        const bodySample = (document.body?.textContent || '').slice(0, 8000);
+        if (/U\s*本位(?:網格|网格)\s*\(0\)|暫無數據|暂无数据|No\s+running\s+bots/i.test(bodySample)) {
+          seenGridsMap.clear();
         }
       }
       const rawGrids = seenGridsMap.size > 0 ? Array.from(seenGridsMap.values()) : rawVisible;
@@ -671,6 +680,14 @@
     let changed = false;
     for (const item of items) {
       if (item.status && /CANCEL|EXPIRE|STOP|TERMINAT|END|CLOSE/i.test(String(item.status))) {
+        if (item.strategyId) {
+          for (const [k, v] of seenGridsMap.entries()) {
+            if (String(v?.domStrategyId || v?.strategyId) === String(item.strategyId)) {
+              seenGridsMap.delete(k);
+              changed = true;
+            }
+          }
+        }
         continue;
       }
       const low = item.lowPrice !== null && item.lowPrice !== undefined ? parseFloat(item.lowPrice) : null;

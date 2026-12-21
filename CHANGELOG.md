@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.3.6] - 2026-12-21
+
+### Fixed
+- **Chrome 幣安網格監控擴充套件 (`chrome-binance-monitor/content.js`)**:
+  - `seenGridsMap` 去重時先從 `gridDetailsCache` 反查 DOM 列的 `strategyId`，並補上「同合約 + 同區間 + 相近已配對獲利」去重機制，徹底移除無開倉時間與風險率的 API 重複殘留項目。
+
 ## [1.3.5] - 2026-12-21
 
 ### Fixed

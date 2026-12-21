@@ -577,24 +577,51 @@
           seenGridsMap.clear();
         }
       }
-      // 依 strategyId 去重 seenGridsMap，保留有開倉時間或有風險率的完整項目
+      // 依 strategyId（含從 gridDetailsCache 反查）與同合約同區間相近獲利去重 seenGridsMap，保留有開倉時間與風險率的項目
+      const allCachedForSid = Object.values(gridDetailsCache);
+      const getResolvedSid = (k, v) => {
+        if (v?.domStrategyId) return String(v.domStrategyId);
+        if (v?.strategyId) return String(v.strategyId);
+        const byKey = gridDetailsCache[k]?.strategyId;
+        if (byKey) return String(byKey);
+        if (v?.createdTime) {
+          const byTime = allCachedForSid.find((c) => c?.symbol === v.symbol && c?.createdTime === v.createdTime && c?.strategyId);
+          if (byTime) return String(byTime.strategyId);
+        }
+        return null;
+      };
+      const entryScore = (v) =>
+        (v.createdTime ? 4 : 0) +
+        (v.riskValue !== null && v.riskValue !== undefined ? 2 : 0) +
+        (v.leverage ? 1 : 0);
+
       const seenBySid = new Map();
       for (const [k, v] of seenGridsMap.entries()) {
-        const sid = v?.domStrategyId || v?.strategyId;
-        if (!sid) continue;
-        const sidStr = String(sid);
+        const sidStr = getResolvedSid(k, v);
+        if (!sidStr) continue;
         const prev = seenBySid.get(sidStr);
         if (!prev) {
           seenBySid.set(sidStr, { k, v });
+        } else if (entryScore(v) > entryScore(prev.v)) {
+          seenGridsMap.delete(prev.k);
+          seenBySid.set(sidStr, { k, v });
         } else {
-          const prevScore = (prev.v.createdTime ? 2 : 0) + (prev.v.riskValue !== null && prev.v.riskValue !== undefined ? 1 : 0);
-          const curScore = (v.createdTime ? 2 : 0) + (v.riskValue !== null && v.riskValue !== undefined ? 1 : 0);
-          if (curScore > prevScore) {
-            seenGridsMap.delete(prev.k);
-            seenBySid.set(sidStr, { k, v });
-          } else {
-            seenGridsMap.delete(k);
-          }
+          seenGridsMap.delete(k);
+        }
+      }
+
+      // 若 API 攔截到的項目缺開倉時間與風險率，且畫面上已有同合約/同區間/相近已配對獲利的 DOM 列，視為重複並移除
+      const fullEntries = Array.from(seenGridsMap.entries()).filter(([, v]) => Boolean(v.createdTime));
+      for (const [k, v] of Array.from(seenGridsMap.entries())) {
+        if (v.createdTime || (v.riskValue !== null && v.riskValue !== undefined)) continue;
+        const dup = fullEntries.find(
+          ([, fv]) =>
+            fv.symbol === v.symbol &&
+            fv.priceRange === v.priceRange &&
+            Math.abs((fv.matchedProfit || 0) - (v.matchedProfit || 0)) < 25
+        );
+        if (dup) {
+          seenGridsMap.delete(k);
         }
       }
       const rawGrids = seenGridsMap.size > 0 ? Array.from(seenGridsMap.values()) : rawVisible;

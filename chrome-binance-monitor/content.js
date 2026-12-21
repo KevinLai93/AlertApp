@@ -480,11 +480,15 @@
 
   function enrichWithBotDetails(grids) {
     if (grids.length === 0) return grids;
+    const allCachedValues = Object.values(gridDetailsCache);
     return grids.map((g) => {
       const legacyKey = `${g.symbol}_${g.priceRange}`;
+      const sid = g.domStrategyId || g.strategyId || null;
       const cached =
         gridDetailsCache[g.cacheKey] ||
-        (g.domStrategyId && Object.values(gridDetailsCache).find((c) => c?.strategyId === g.domStrategyId)) ||
+        (sid && allCachedValues.find((c) => c?.strategyId && String(c.strategyId) === String(sid))) ||
+        (g.createdTime &&
+          allCachedValues.find((c) => c?.symbol === g.symbol && c?.createdTime === g.createdTime)) ||
         gridDetailsCache[legacyKey] ||
         {};
       const startPrice = cached.startPrice ?? null;

@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.3.3] - 2026-12-21
+
+### Fixed
+- **Chrome 幣安網格監控擴充套件 (`chrome-binance-monitor/content.js`)**:
+  - 強化 `enrichWithBotDetails()` 快取比對邏輯，支援依 `cacheKey`、`domStrategyId` / `strategyId`、`symbol + createdTime` 與 `幣別_價格區間` 四層比對，修正跨電腦同步後部分網格仍顯示未初始化的問題。
+
 ## [1.3.2] - 2026-12-21
 
 ### Added & Fixed

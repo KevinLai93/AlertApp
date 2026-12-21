@@ -16,13 +16,13 @@
   },
   "content_scripts": [
     {
-      "matches": ["https://www.binance.com/*"],
+      "matches": ["https://www.binance.com/*", "https://*.binance.com/*", "https://binance.bh/*", "https://*.binance.bh/*"],
       "js": ["page_hook.js"],
       "world": "MAIN",
       "run_at": "document_start"
     },
     {
-      "matches": ["https://www.binance.com/*"],
+      "matches": ["https://www.binance.com/*", "https://*.binance.com/*", "https://binance.bh/*", "https://*.binance.bh/*"],
       "js": ["content.js"],
       "run_at": "document_idle"
     }

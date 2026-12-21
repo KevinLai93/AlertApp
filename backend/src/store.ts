@@ -396,6 +396,26 @@ export class AlertStore {
       )
       .run(id, capturedAt, totalMatchedProfit, JSON.stringify(input.grids), screenshotFile, now);
 
+    const detailUpdates: Record<string, Record<string, unknown>> = {};
+    for (const g of input.grids) {
+      if (g.startPrice || g.liquidationPrice || g.strategyId) {
+        const key = `${g.symbol}_${g.createdTime || g.priceRange || g.strategyId}`;
+        detailUpdates[key] = {
+          symbol: g.symbol,
+          strategyId: g.strategyId ?? null,
+          createdTime: g.createdTime ?? null,
+          priceRange: g.priceRange ?? '',
+          startPrice: g.startPrice ?? null,
+          liquidationPrice: g.liquidationPrice ?? null,
+          currentPrice: g.currentPrice ?? null,
+          updatedAt: now,
+        };
+      }
+    }
+    if (Object.keys(detailUpdates).length > 0) {
+      this.mergeGridDetailsCache(detailUpdates);
+    }
+
     return {
       id,
       capturedAt,
@@ -587,6 +607,81 @@ export class AlertStore {
       )
       .run('binance_monitor_config', JSON.stringify(next), next.updatedAt);
     return next;
+  }
+
+  getGridDetailsCache(): Record<string, Record<string, unknown>> {
+    const result: Record<string, Record<string, unknown>> = {};
+
+    // 1. 先從歷史快照回填已紀錄的起始價、強平價與單號
+    const recentSnaps = this.listBinanceSnapshots(30);
+    for (let i = recentSnaps.length - 1; i >= 0; i--) {
+      const snap = recentSnaps[i];
+      for (const g of snap.grids) {
+        if (!g.startPrice && !g.liquidationPrice && !g.strategyId) continue;
+        const key = `${g.symbol}_${g.createdTime || g.priceRange || g.strategyId}`;
+        result[key] = {
+          ...(result[key] || {}),
+          symbol: g.symbol,
+          strategyId: g.strategyId ?? result[key]?.strategyId ?? null,
+          createdTime: g.createdTime ?? result[key]?.createdTime ?? null,
+          priceRange: g.priceRange ?? result[key]?.priceRange ?? '',
+          startPrice: g.startPrice ?? result[key]?.startPrice ?? null,
+          liquidationPrice: g.liquidationPrice ?? result[key]?.liquidationPrice ?? null,
+          currentPrice: g.currentPrice ?? result[key]?.currentPrice ?? null,
+          updatedAt: snap.capturedAt,
+        };
+      }
+    }
+
+    // 2. 合併中控 app_settings 內的 binance_grid_details
+    const row = this.db.prepare('SELECT value_json FROM app_settings WHERE key = ?').get('binance_grid_details') as
+      | { value_json: string }
+      | undefined;
+    if (row) {
+      try {
+        const parsed = JSON.parse(row.value_json) as Record<string, Record<string, unknown>>;
+        for (const [k, v] of Object.entries(parsed)) {
+          if (!v || typeof v !== 'object') continue;
+          result[k] = {
+            ...(result[k] || {}),
+            ...v,
+            startPrice: v.startPrice ?? result[k]?.startPrice ?? null,
+            liquidationPrice: v.liquidationPrice ?? result[k]?.liquidationPrice ?? null,
+            strategyId: v.strategyId ?? result[k]?.strategyId ?? null,
+          };
+        }
+      } catch {}
+    }
+
+    return result;
+  }
+
+  mergeGridDetailsCache(
+    incoming: Record<string, Record<string, unknown>>
+  ): Record<string, Record<string, unknown>> {
+    const current = this.getGridDetailsCache();
+    for (const [k, v] of Object.entries(incoming || {})) {
+      if (!v || typeof v !== 'object') continue;
+      if (!v.startPrice && !v.liquidationPrice && !v.strategyId) continue;
+      const prev = current[k] || {};
+      current[k] = {
+        ...prev,
+        ...v,
+        startPrice: v.startPrice ?? prev.startPrice ?? null,
+        liquidationPrice: v.liquidationPrice ?? prev.liquidationPrice ?? null,
+        strategyId: v.strategyId ?? prev.strategyId ?? null,
+        currentPrice: v.currentPrice ?? prev.currentPrice ?? null,
+      };
+    }
+
+    this.db
+      .prepare(
+        `INSERT INTO app_settings (key, value_json, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`
+      )
+      .run('binance_grid_details', JSON.stringify(current), new Date().toISOString());
+    return current;
   }
 
   private mapProject = (r: Record<string, unknown>): Project => ({

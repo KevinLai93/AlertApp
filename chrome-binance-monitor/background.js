@@ -66,7 +66,73 @@ async function syncRemoteConfig({ force = false } = {}) {
   } catch (err) {
     await chrome.storage.local.set({ remoteConfigError: err.message || '連線失敗' });
     return { ok: false, error: err.message };
+  } finally {
+    syncRemoteGridDetails().catch(() => {});
   }
+}
+
+async function syncRemoteGridDetails() {
+  const cfg = await ensureConfig();
+  const baseUrl = await getBackendOrigin(cfg);
+  const res = await fetch(`${baseUrl}/api/v1/binance/grid-details`);
+  if (!res.ok) return;
+  const data = await res.json();
+  const remote = data?.details;
+  if (!remote || typeof remote !== 'object') return;
+
+  const stored = await chrome.storage.local.get(['gridDetailsCache']);
+  const local = { ...(stored.gridDetailsCache || {}) };
+  let localChanged = false;
+  let needPush = false;
+
+  for (const [k, rv] of Object.entries(remote)) {
+    if (!rv || typeof rv !== 'object') continue;
+    const lv = local[k] || {};
+    const merged = {
+      ...lv,
+      ...rv,
+      startPrice: lv.startPrice ?? rv.startPrice ?? null,
+      liquidationPrice: lv.liquidationPrice ?? rv.liquidationPrice ?? null,
+      strategyId: lv.strategyId ?? rv.strategyId ?? null,
+      currentPrice: lv.currentPrice ?? rv.currentPrice ?? null,
+    };
+    if (
+      merged.startPrice !== lv.startPrice ||
+      merged.liquidationPrice !== lv.liquidationPrice ||
+      merged.strategyId !== lv.strategyId
+    ) {
+      local[k] = merged;
+      localChanged = true;
+    }
+  }
+
+  for (const [k, lv] of Object.entries(local)) {
+    if (!lv || (!lv.startPrice && !lv.liquidationPrice && !lv.strategyId)) continue;
+    const rv = remote[k];
+    if (!rv || (lv.startPrice && !rv.startPrice) || (lv.strategyId && !rv.strategyId)) {
+      needPush = true;
+      break;
+    }
+  }
+
+  if (localChanged) {
+    await chrome.storage.local.set({ gridDetailsCache: local });
+  }
+  if (needPush) {
+    await pushRemoteGridDetails(local);
+  }
+}
+
+async function pushRemoteGridDetails(details) {
+  try {
+    const cfg = await ensureConfig();
+    const baseUrl = await getBackendOrigin(cfg);
+    await fetch(`${baseUrl}/api/v1/binance/grid-details`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ details }),
+    });
+  } catch {}
 }
 
 async function pushRemoteConfig(localCfg) {
@@ -143,7 +209,9 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 });
 
 async function refreshBinanceTab() {
-  const tabs = await chrome.tabs.query({ url: ['https://www.binance.com/*', 'https://*.binance.com/*'] });
+  const tabs = await chrome.tabs.query({
+    url: ['https://www.binance.com/*', 'https://*.binance.com/*', 'https://binance.bh/*', 'https://*.binance.bh/*'],
+  });
   const targetTab = tabs.find((t) => t.active && /futures|trading-bots/i.test(t.url || '')) ||
     tabs.find((t) => /futures|trading-bots/i.test(t.url || '')) ||
     tabs[0];
@@ -186,6 +254,12 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       .catch((err) => sendResponse({ ok: false, error: err.message }));
     return true;
   }
+  if (msg.type === 'PUSH_GRID_DETAILS') {
+    pushRemoteGridDetails(msg.payload || {})
+      .then(() => sendResponse({ ok: true }))
+      .catch(() => sendResponse({ ok: false }));
+    return true;
+  }
   return false;
 });
 
@@ -211,7 +285,9 @@ async function captureHourlySnapshot({ manual }) {
     return { ok: true, skipped: true, reason: 'disabled' };
   }
 
-  const tabs = await chrome.tabs.query({ url: 'https://www.binance.com/*' });
+  const tabs = await chrome.tabs.query({
+    url: ['https://www.binance.com/*', 'https://*.binance.com/*', 'https://binance.bh/*', 'https://*.binance.bh/*'],
+  });
   const targetTab = tabs.find((t) => t.active) || tabs[0];
 
   let grids = [];

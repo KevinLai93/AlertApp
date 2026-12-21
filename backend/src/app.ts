@@ -343,6 +343,20 @@ export function createApp(deps: {
     res.json({ config: saved });
   });
 
+  app.get('/api/v1/binance/grid-details', (_req, res) => {
+    res.json({ details: store.getGridDetailsCache() });
+  });
+
+  app.put('/api/v1/binance/grid-details', (req, res) => {
+    const details = req.body?.details;
+    if (!details || typeof details !== 'object') {
+      res.status(400).json({ error: 'details object is required' });
+      return;
+    }
+    const merged = store.mergeGridDetailsCache(details as Record<string, Record<string, unknown>>);
+    res.json({ details: merged });
+  });
+
   // --- Mail & Watchdog Settings ---
   app.get('/api/v1/mail/config', (_req, res) => {
     const cfg = store.getMailConfig();

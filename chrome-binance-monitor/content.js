@@ -152,8 +152,8 @@
       if (style.display === 'none' || style.visibility === 'hidden') return false;
       const t = extractSpacedText(el).slice(0, 40000);
       return (
-        /開倉價格|起始價格|網格起始價格|开仓价格|Entry\s*Price/i.test(t) &&
-        /預估強平|強平價格|強平價|標記價格|Mark\s*Price|價格範圍|价格范围|Price\s*Range|策略號碼|網格詳情/i.test(t)
+        /開倉價格|起始價格|網格起始價格|开仓价格|起始价格|网格起始价格|Entry\s*Price/i.test(t) &&
+        /預估強平|強平價格|強平價|標記價格|预估强平|强平价格|强平价|标记价格|Mark\s*Price|價格範圍|价格范围|Price\s*Range|策略號碼|策略号码|網格詳情|网格详情/i.test(t)
       );
     });
     const isDetailPage = /strategyId=/i.test(location.href);
@@ -163,8 +163,8 @@
     // 讀取抽屜前 40000 字元（涵蓋盈虧、倉位與底部網格詳情）
     const bodyText = extractSpacedText(targetRoot).slice(0, 40000).replace(/\s+/g, ' ').trim();
     const isDetailOpen =
-      /開倉價格|起始價格|網格起始價格|預估強平價|預估強平價格|網格詳情|策略詳情|Grid Details|Strategy ID|訂單編號|策略號碼/i.test(bodyText) &&
-      /價格範圍|价格范围|Price Range|標記價格|預估強平/i.test(bodyText);
+      /開倉價格|起始價格|網格起始價格|預估強平價|預估強平價格|網格詳情|策略詳情|開倉|开仓价格|起始价格|网格起始价格|预估强平|网格详情|策略详情|Grid Details|Strategy ID|訂單編號|订单编号|策略號碼|策略号码/i.test(bodyText) &&
+      /價格範圍|价格范围|Price Range|標記價格|标记价格|預估強平|预估强平/i.test(bodyText);
     if (!isDetailOpen) return null;
 
     const symbolMatch = bodyText.match(/([A-Z0-9]{2,20}USDT|[A-Z0-9]{2,20}USDC)\s*(?:永續|永续|Perp)?/i);
@@ -247,6 +247,7 @@
       if (changed) {
         gridDetailsCache[matchedCacheKey] = detail;
         safeStorageSet({ gridDetailsCache });
+        safeSendMessage({ type: 'PUSH_GRID_DETAILS', payload: { [matchedCacheKey]: detail } });
         if (detail.startPrice) {
           updateBadge(`✅ 已取得 ${symbol} 開倉價格: ${detail.startPrice}`);
         }
@@ -797,6 +798,7 @@
     }
     if (changed) {
       safeStorageSet({ gridDetailsCache });
+      safeSendMessage({ type: 'PUSH_GRID_DETAILS', payload: gridDetailsCache });
       scanOnce();
     }
   });
@@ -821,6 +823,9 @@
       if (changes.autoOpenDetails) config.autoOpenDetails = Boolean(changes.autoOpenDetails.newValue);
       if (changes.riskThreshold) config.riskThreshold = Number(changes.riskThreshold.newValue) || 2.5;
       if (changes.contractThresholds) config.contractThresholds = changes.contractThresholds.newValue || {};
+      if (changes.gridDetailsCache?.newValue) {
+        gridDetailsCache = changes.gridDetailsCache.newValue;
+      }
       if (changes.pollIntervalSec) {
         config.pollIntervalSec = Math.max(2, Number(config.pollIntervalSec.newValue) || 5);
         restartTimer();

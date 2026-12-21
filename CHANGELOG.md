@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.3.2] - 2026-12-21
+
+### Added & Fixed
+- **Chrome 幣安網格監控擴充套件 (`chrome-binance-monitor/`)**:
+  - 支援 `https://binance.bh/*`、`https://*.binance.bh/*` 與 `https://*.binance.com/*` 網域（含 `manifest.json`、`background.js`、`popup.js`），並於 `content.js` 補齊簡體中文抽屜關鍵字。
+  - 新增 `gridDetailsCache` 與中控雙向同步（`background.js`、`content.js`），換電腦時自動從中控取得已知起始價、強平價與單號，避免重複顯示未初始化。
+- **後端中控明細快取 (`backend/`)**:
+  - 新增 `GET / PUT /api/v1/binance/grid-details` API（`src/store.ts`、`src/app.ts`），可自動從歷史快照回填並合併各電腦回傳的網格起始價與單號資料。
+
 ## [1.3.1] - 2026-12-21
 
 ### Fixed

@@ -209,7 +209,9 @@ chrome.runtime.sendMessage({ type: 'SYNC_REMOTE_CONFIG' }, () => load());
 document.getElementById('readDrawerBtn').addEventListener('click', async () => {
   const btn = document.getElementById('readDrawerBtn');
   btn.textContent = '讀取中...';
-  const tabs = await chrome.tabs.query({ url: 'https://www.binance.com/*' });
+  const tabs = await chrome.tabs.query({
+    url: ['https://www.binance.com/*', 'https://*.binance.com/*', 'https://binance.bh/*', 'https://*.binance.bh/*'],
+  });
   const target = tabs.find((t) => t.active) || tabs[0];
   if (!target?.id) {
     btn.textContent = '📥 讀取目前抽屜';

@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.3.7] - 2026-12-21
+
+### Fixed
+- **Chrome 幣安網格監控擴充套件 (`chrome-binance-monitor/`)**:
+  - 優先搜尋明確的抽屜／彈窗節點，避免外層容器幹擾抽屜讀取；同時限定 `byRange` 僅在唯一符合且單號不衝突時才配對，防止同區間網格互相蓋錯單號。
+  - 確立「以當前畫面為主」同步原則：優先採用畫面 DOM 單號（`domStrategyId`），遠端僅補齊本機尚未讀到的欄位（`background.js`、`content.js`）。
+  - 移除所有以金額（已配對獲利、保證金）去重與比對的邏輯，改為只依單號（`strategyId`）與日期時間（`symbol + createdTime`）比對去重。
+
 ## [1.3.6] - 2026-12-21
 
 ### Fixed

@@ -89,8 +89,8 @@ async function syncRemoteGridDetails() {
     if (!rv || typeof rv !== 'object') continue;
     const lv = local[k] || {};
     const merged = {
-      ...lv,
       ...rv,
+      ...lv,
       startPrice: lv.startPrice ?? rv.startPrice ?? null,
       liquidationPrice: lv.liquidationPrice ?? rv.liquidationPrice ?? null,
       strategyId: lv.strategyId ?? rv.strategyId ?? null,

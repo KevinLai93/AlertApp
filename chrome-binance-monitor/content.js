@@ -131,12 +131,16 @@
   }
 
   function extractDetailViewIfOpen(explicitCacheKey = null) {
-    // 嚴格只檢查彈窗/抽屜/body 直接子節點，並使用 TreeWalker 避免觸發瀏覽器強制重排 (Layout Reflow)
-    const containers = Array.from(
+    // 優先檢查明確的彈窗/抽屜節點，最後才檢查 body 直接子節點（排除包含主頁面的容器）
+    const primaryContainers = Array.from(
       document.querySelectorAll(
-        '[role="dialog"], .bn-modal-content, .bn-drawer-content, .bn-drawer, [class*="drawer"], [class*="Drawer"], body > div'
+        '[role="dialog"], .bn-modal-content, .bn-drawer-content, .bn-drawer, [class*="drawer"], [class*="Drawer"]'
       )
     );
+    const portalContainers = Array.from(document.querySelectorAll('body > div')).filter(
+      (el) => !el.querySelector('#__APP, main')
+    );
+    const containers = [...primaryContainers, ...portalContainers];
     const modal = containers.find((el) => {
       if (
         !el ||
@@ -499,7 +503,7 @@
         legacyValid ||
         {};
       const startPrice = cached.startPrice ?? null;
-      const strategyId = cached.strategyId ?? g.domStrategyId ?? null;
+      const strategyId = g.domStrategyId ?? cached.strategyId ?? null;
       const liquidationPrice = cached.liquidationPrice ?? null;
       const currentPrice = cached.currentPrice ?? null;
       const initialized = Boolean(startPrice);
@@ -809,8 +813,15 @@
         if (byMargin) cacheKey = byMargin.cacheKey;
       }
       if (!cacheKey && rangeStr) {
-        const byRange = lastExtractedGrids.find((g) => g.symbol === item.symbol && g.priceRange === rangeStr);
-        if (byRange) cacheKey = byRange.cacheKey;
+        const rangeMatches = lastExtractedGrids.filter(
+          (g) =>
+            g.symbol === item.symbol &&
+            g.priceRange === rangeStr &&
+            (!item.strategyId || !g.domStrategyId || String(g.domStrategyId) === String(item.strategyId))
+        );
+        if (rangeMatches.length === 1) {
+          cacheKey = rangeMatches[0].cacheKey;
+        }
       }
       if (!cacheKey) cacheKey = `${item.symbol}_${formattedTime || rangeStr || item.strategyId}`;
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.3.0] - 2026-12-21
+
+### Added
+- **中控設定與跨機自動同步 (`backend/`, `chrome-binance-monitor/`)**:
+  - 後端新增 `BinanceMonitorConfig`（`src/types.ts`、`src/store.ts`、`src/app.ts`），提供 `GET / PUT /api/v1/binance/config` 將監控開關、預設／各合約風險門檻、掃描／冷卻／紀錄／重整間隔持久化於 SQLite `app_settings`。
+  - Web 管理主控台（`public/index.html`）新增「🎛 幣安網格監控中控設定」介面，支援透過網址遠端調整預設與各合約門檻。
+  - Chrome 擴充套件（`background.js`、`popup.html`、`popup.js`）支援每 1 分鐘自動向 `Webhook URL` 網域同步中控設定，並在儲存時雙向推送至中控（首次升級時若中控未初始化會自動上傳本機現有合約門檻）。
+  - 新增 `tests/api.test.ts` 中控設定正規化與讀寫測試。
+
 ## [1.2.2] - 2026-12-18
 
 ### Fixed

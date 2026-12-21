@@ -223,3 +223,44 @@ test('Mail config masks password and Binance heartbeat responds ok', async () =>
   }
 });
 
+test('Central Binance monitor config saves and returns normalized thresholds', async () => {
+  const ctx = await startTestServer();
+  try {
+    const putRes = await fetch(`${ctx.baseUrl}/api/v1/binance/config`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        enabled: true,
+        autoSnapshotEnabled: false,
+        riskThreshold: 2.7,
+        contractThresholds: { nvdauSDT: 2.9, amdusdt: 3.1 },
+        pollIntervalSec: 4,
+        cooldownSec: 120,
+        snapshotIntervalMinutes: 15,
+        refreshIntervalMinutes: 0,
+      }),
+    });
+    assert.equal(putRes.status, 200);
+
+    const getRes = await fetch(`${ctx.baseUrl}/api/v1/binance/config`);
+    assert.equal(getRes.status, 200);
+    const data = (await getRes.json()) as {
+      config: {
+        autoSnapshotEnabled: boolean;
+        riskThreshold: number;
+        contractThresholds: Record<string, number>;
+        snapshotIntervalMinutes: number;
+        refreshIntervalMinutes: number;
+      };
+    };
+    assert.equal(data.config.autoSnapshotEnabled, false);
+    assert.equal(data.config.riskThreshold, 2.7);
+    assert.equal(data.config.contractThresholds.NVDAUSDT, 2.9);
+    assert.equal(data.config.contractThresholds.AMDUSDT, 3.1);
+    assert.equal(data.config.snapshotIntervalMinutes, 15);
+    assert.equal(data.config.refreshIntervalMinutes, 0);
+  } finally {
+    await ctx.close();
+  }
+});
+

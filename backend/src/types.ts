@@ -127,3 +127,15 @@ export interface MailConfig {
   cooldownMinutes: number;
 }
 
+export interface BinanceMonitorConfig {
+  enabled: boolean;
+  autoSnapshotEnabled: boolean;
+  riskThreshold: number;
+  contractThresholds: Record<string, number>;
+  pollIntervalSec: number;
+  cooldownSec: number;
+  snapshotIntervalMinutes: number;
+  refreshIntervalMinutes: number;
+  updatedAt: string;
+}
+

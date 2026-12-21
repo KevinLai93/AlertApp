@@ -21,8 +21,86 @@ async function ensureConfig() {
   return merged;
 }
 
+async function getBackendOrigin(cfg) {
+  let baseUrl = (cfg?.backendBaseUrl || 'http://localhost:3000').replace(/\/$/, '');
+  if (cfg?.webhookUrl) {
+    try {
+      baseUrl = new URL(cfg.webhookUrl).origin;
+    } catch {}
+  }
+  return baseUrl;
+}
+
+async function syncRemoteConfig({ force = false } = {}) {
+  try {
+    const cfg = await ensureConfig();
+    const baseUrl = await getBackendOrigin(cfg);
+    const res = await fetch(`${baseUrl}/api/v1/binance/config`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const c = data?.config;
+    if (!c) return { ok: false, error: 'Empty config' };
+
+    const remoteYear = c.updatedAt ? new Date(c.updatedAt).getFullYear() : 1970;
+    // 若中控尚未儲存過（預設 1970）且本機已有自訂合約門檻，先自動上傳本機設定作為初始中控值
+    if (!force && remoteYear <= 1971 && Object.keys(cfg.contractThresholds || {}).length > 0) {
+      await pushRemoteConfig(cfg);
+      return { ok: true, seeded: true };
+    }
+
+    if (force || remoteYear > 1971) {
+      await chrome.storage.local.set({
+        enabled: c.enabled ?? true,
+        hourlySnapshotEnabled: c.autoSnapshotEnabled ?? true,
+        riskThreshold: Number(c.riskThreshold) || 2.5,
+        contractThresholds: c.contractThresholds && typeof c.contractThresholds === 'object' ? c.contractThresholds : {},
+        pollIntervalSec: Math.max(2, Number(c.pollIntervalSec) || 5),
+        cooldownSec: Math.max(10, Number(c.cooldownSec) || 180),
+        recordIntervalMinutes: Math.max(1, Number(c.snapshotIntervalMinutes) || 60),
+        autoRefreshMinutes: Math.max(0, Number(c.refreshIntervalMinutes ?? 30)),
+        remoteConfigSyncedAt: new Date().toISOString(),
+        remoteConfigError: '',
+      });
+    }
+    return { ok: true, config: c };
+  } catch (err) {
+    await chrome.storage.local.set({ remoteConfigError: err.message || '連線失敗' });
+    return { ok: false, error: err.message };
+  }
+}
+
+async function pushRemoteConfig(localCfg) {
+  try {
+    const cfg = localCfg || (await ensureConfig());
+    const baseUrl = await getBackendOrigin(cfg);
+    const res = await fetch(`${baseUrl}/api/v1/binance/config`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        enabled: cfg.enabled,
+        autoSnapshotEnabled: cfg.hourlySnapshotEnabled,
+        riskThreshold: cfg.riskThreshold,
+        contractThresholds: cfg.contractThresholds || {},
+        pollIntervalSec: cfg.pollIntervalSec,
+        cooldownSec: cfg.cooldownSec,
+        snapshotIntervalMinutes: cfg.recordIntervalMinutes,
+        refreshIntervalMinutes: cfg.autoRefreshMinutes,
+      }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    await chrome.storage.local.set({
+      remoteConfigSyncedAt: new Date().toISOString(),
+      remoteConfigError: '',
+    });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+}
+
 async function setupAlarms() {
   const cfg = await ensureConfig();
+  chrome.alarms.create('sync_remote_config', { delayInMinutes: 1, periodInMinutes: 1 });
   const recordMin = Math.max(1, Number(cfg.recordIntervalMinutes ?? 60));
   chrome.alarms.create('hourly_profit_snapshot', { delayInMinutes: recordMin, periodInMinutes: recordMin });
   const refreshMin = Number(cfg.autoRefreshMinutes ?? 30);
@@ -38,10 +116,12 @@ chrome.runtime.onInstalled.addListener(async () => {
   await ensureConfig();
   await chrome.storage.local.remove(['attemptedDetailKeys']);
   await setupAlarms();
+  await syncRemoteConfig();
 });
 
 chrome.runtime.onStartup.addListener(() => {
   setupAlarms();
+  syncRemoteConfig();
 });
 
 chrome.storage.onChanged.addListener((changes) => {
@@ -51,7 +131,9 @@ chrome.storage.onChanged.addListener((changes) => {
 });
 
 chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === 'hourly_profit_snapshot') {
+  if (alarm.name === 'sync_remote_config') {
+    syncRemoteConfig().catch(() => {});
+  } else if (alarm.name === 'hourly_profit_snapshot') {
     captureHourlySnapshot({ manual: false }).catch((err) => {
       console.warn('[HourlySnapshot] error:', err);
     });
@@ -88,6 +170,18 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
   if (msg.type === 'CAPTURE_SNAPSHOT_NOW') {
     captureHourlySnapshot({ manual: true })
+      .then((res) => sendResponse(res))
+      .catch((err) => sendResponse({ ok: false, error: err.message }));
+    return true;
+  }
+  if (msg.type === 'SYNC_REMOTE_CONFIG') {
+    syncRemoteConfig({ force: Boolean(msg.force) })
+      .then((res) => sendResponse(res))
+      .catch((err) => sendResponse({ ok: false, error: err.message }));
+    return true;
+  }
+  if (msg.type === 'PUSH_REMOTE_CONFIG') {
+    pushRemoteConfig(msg.payload)
       .then((res) => sendResponse(res))
       .catch((err) => sendResponse({ ok: false, error: err.message }));
     return true;

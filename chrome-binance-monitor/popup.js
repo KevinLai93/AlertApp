@@ -48,6 +48,8 @@ async function load() {
     'lastStatus',
     'hourlyLogs',
     'lastAutoRefreshAt',
+    'remoteConfigSyncedAt',
+    'remoteConfigError',
   ]);
 
   document.getElementById('enabled').checked = data.enabled ?? true;
@@ -64,6 +66,17 @@ async function load() {
   document.getElementById('riskThreshold').value = data.riskThreshold ?? 2.5;
   document.getElementById('pollIntervalSec').value = data.pollIntervalSec ?? 5;
   document.getElementById('cooldownSec').value = data.cooldownSec ?? 180;
+
+  const syncEl = document.getElementById('syncStatusText');
+  if (syncEl) {
+    if (data.remoteConfigError) {
+      syncEl.innerHTML = `<span style="color:#fbbf24;">中控離線（${data.remoteConfigError}）</span>`;
+    } else if (data.remoteConfigSyncedAt) {
+      syncEl.innerHTML = `<span style="color:#4ade80;">已連線中控（${new Date(data.remoteConfigSyncedAt).toLocaleTimeString()}）</span>`;
+    } else {
+      syncEl.textContent = '中控同步：待同步';
+    }
+  }
 
   contractThresholds = data.contractThresholds || {};
   const grids = data.lastStatus?.grids || [];
@@ -146,7 +159,7 @@ document.getElementById('saveBtn').addEventListener('click', async () => {
   });
   contractThresholds = updatedContracts;
 
-  await chrome.storage.local.set({
+  const nextCfg = {
     enabled: document.getElementById('enabled').checked,
     hourlySnapshotEnabled: document.getElementById('hourlySnapshotEnabled').checked,
     recordIntervalMinutes: Math.max(1, parseInt(document.getElementById('recordIntervalMinutes').value, 10) || 60),
@@ -156,9 +169,13 @@ document.getElementById('saveBtn').addEventListener('click', async () => {
     contractThresholds,
     pollIntervalSec: Math.max(2, parseInt(document.getElementById('pollIntervalSec').value, 10) || 5),
     cooldownSec: Math.max(10, parseInt(document.getElementById('cooldownSec').value, 10) || 180),
+  };
+  await chrome.storage.local.set(nextCfg);
+  chrome.runtime.sendMessage({ type: 'PUSH_REMOTE_CONFIG', payload: nextCfg }, () => {
+    load();
   });
-  document.getElementById('saveBtn').textContent = '✅ 已儲存';
-  setTimeout(() => (document.getElementById('saveBtn').textContent = '儲存設定'), 1200);
+  document.getElementById('saveBtn').textContent = '✅ 已儲存並同步中控';
+  setTimeout(() => (document.getElementById('saveBtn').textContent = '儲存設定'), 1400);
 });
 
 document.getElementById('snapshotBtn').addEventListener('click', () => {
@@ -167,7 +184,21 @@ document.getElementById('snapshotBtn').addEventListener('click', () => {
   chrome.runtime.sendMessage({ type: 'CAPTURE_SNAPSHOT_NOW' }, (res) => {
     btn.textContent = '💾 立即紀錄盈虧';
     if (res?.ok) {
-      load();
+      document.getElementById('syncNowLink').addEventListener('click', (e) => {
+  e.preventDefault();
+  const link = document.getElementById('syncNowLink');
+  link.textContent = '同步中...';
+  chrome.runtime.sendMessage({ type: 'SYNC_REMOTE_CONFIG', force: true }, (res) => {
+    link.textContent = '🔄 立即從中控同步';
+    load();
+    if (!res?.ok) {
+      alert(`❌ 無法連線中控：${res?.error || '請確認 Webhook URL 網域與後端服務'}`);
+    }
+  });
+});
+
+load();
+chrome.runtime.sendMessage({ type: 'SYNC_REMOTE_CONFIG' }, () => load());
       alert(`✅ 已紀錄清單獲利！總已配對利潤：${res.totalMatchedProfit} USDT（共 ${res.gridCount} 筆）`);
     } else {
       alert(`❌ 失敗：${res?.error || '未知錯誤'}`);
@@ -188,7 +219,21 @@ document.getElementById('readDrawerBtn').addEventListener('click', async () => {
   chrome.tabs.sendMessage(target.id, { type: 'READ_OPEN_DRAWER_NOW' }, (res) => {
     btn.textContent = '📥 讀取目前抽屜';
     if (res?.ok && res?.detail) {
-      load();
+      document.getElementById('syncNowLink').addEventListener('click', (e) => {
+  e.preventDefault();
+  const link = document.getElementById('syncNowLink');
+  link.textContent = '同步中...';
+  chrome.runtime.sendMessage({ type: 'SYNC_REMOTE_CONFIG', force: true }, (res) => {
+    link.textContent = '🔄 立即從中控同步';
+    load();
+    if (!res?.ok) {
+      alert(`❌ 無法連線中控：${res?.error || '請確認 Webhook URL 網域與後端服務'}`);
+    }
+  });
+});
+
+load();
+chrome.runtime.sendMessage({ type: 'SYNC_REMOTE_CONFIG' }, () => load());
       alert(`✅ 已讀取 ${res.detail.symbol} 開倉價：${res.detail.startPrice ?? '未知'}`);
     } else {
       alert('未偵測到開啟中的網格明細抽屜，請先點開任一筆「查看明細」後再按。');
@@ -216,8 +261,36 @@ document.getElementById('testBtn').addEventListener('click', () => {
 document.getElementById('clearCacheLink').addEventListener('click', async (e) => {
   e.preventDefault();
   await chrome.storage.local.remove(['gridDetailsCache', 'hourlyLogs', 'lastStatus', 'attemptedDetailKeys']);
-  load();
-  alert('✅ 已清除瀏覽器內的網格快取與紀錄，請重新整理幣安分頁。');
+  document.getElementById('syncNowLink').addEventListener('click', (e) => {
+  e.preventDefault();
+  const link = document.getElementById('syncNowLink');
+  link.textContent = '同步中...';
+  chrome.runtime.sendMessage({ type: 'SYNC_REMOTE_CONFIG', force: true }, (res) => {
+    link.textContent = '🔄 立即從中控同步';
+    load();
+    if (!res?.ok) {
+      alert(`❌ 無法連線中控：${res?.error || '請確認 Webhook URL 網域與後端服務'}`);
+    }
+  });
 });
 
 load();
+chrome.runtime.sendMessage({ type: 'SYNC_REMOTE_CONFIG' }, () => load());
+  alert('✅ 已清除瀏覽器內的網格快取與紀錄，請重新整理幣安分頁。');
+});
+
+document.getElementById('syncNowLink').addEventListener('click', (e) => {
+  e.preventDefault();
+  const link = document.getElementById('syncNowLink');
+  link.textContent = '同步中...';
+  chrome.runtime.sendMessage({ type: 'SYNC_REMOTE_CONFIG', force: true }, (res) => {
+    link.textContent = '🔄 立即從中控同步';
+    load();
+    if (!res?.ok) {
+      alert(`❌ 無法連線中控：${res?.error || '請確認 Webhook URL 網域與後端服務'}`);
+    }
+  });
+});
+
+load();
+chrome.runtime.sendMessage({ type: 'SYNC_REMOTE_CONFIG' }, () => load());

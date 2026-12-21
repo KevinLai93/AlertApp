@@ -6,6 +6,7 @@ import type {
   AlertEvent,
   AlertSeverity,
   BinanceGridSnapshotItem,
+  BinanceMonitorConfig,
   BinanceSnapshot,
   DeliveryLog,
   Device,
@@ -503,6 +504,88 @@ export class AlertStore {
          ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`
       )
       .run('mail_config', JSON.stringify(next), new Date().toISOString());
+    return next;
+  }
+
+  getBinanceMonitorConfig(): BinanceMonitorConfig {
+    const defaults: BinanceMonitorConfig = {
+      enabled: true,
+      autoSnapshotEnabled: true,
+      riskThreshold: 2.5,
+      contractThresholds: {},
+      pollIntervalSec: 5,
+      cooldownSec: 180,
+      snapshotIntervalMinutes: 60,
+      refreshIntervalMinutes: 30,
+      updatedAt: new Date(0).toISOString(),
+    };
+
+    const row = this.db.prepare('SELECT value_json FROM app_settings WHERE key = ?').get('binance_monitor_config') as
+      | { value_json: string }
+      | undefined;
+    if (!row) return defaults;
+    try {
+      const parsed = JSON.parse(row.value_json) as Partial<BinanceMonitorConfig>;
+      return {
+        ...defaults,
+        ...parsed,
+        contractThresholds: parsed.contractThresholds && typeof parsed.contractThresholds === 'object'
+          ? parsed.contractThresholds
+          : {},
+      };
+    } catch {
+      return defaults;
+    }
+  }
+
+  saveBinanceMonitorConfig(partial: Partial<BinanceMonitorConfig>): BinanceMonitorConfig {
+    const current = this.getBinanceMonitorConfig();
+    const rawMap =
+      partial.contractThresholds !== undefined ? partial.contractThresholds : current.contractThresholds;
+    const contractThresholds: Record<string, number> = {};
+    if (rawMap && typeof rawMap === 'object') {
+      for (const [k, v] of Object.entries(rawMap)) {
+        const sym = String(k).trim().toUpperCase();
+        const num = Number(v);
+        if (sym && Number.isFinite(num) && num > 0) {
+          contractThresholds[sym] = num;
+        }
+      }
+    }
+
+    const next: BinanceMonitorConfig = {
+      enabled: typeof partial.enabled === 'boolean' ? partial.enabled : current.enabled,
+      autoSnapshotEnabled:
+        typeof partial.autoSnapshotEnabled === 'boolean'
+          ? partial.autoSnapshotEnabled
+          : current.autoSnapshotEnabled,
+      riskThreshold:
+        partial.riskThreshold !== undefined && Number.isFinite(Number(partial.riskThreshold)) && Number(partial.riskThreshold) > 0
+          ? Number(partial.riskThreshold)
+          : current.riskThreshold,
+      contractThresholds,
+      pollIntervalSec: Math.max(2, Number(partial.pollIntervalSec ?? current.pollIntervalSec) || 5),
+      cooldownSec: Math.max(10, Number(partial.cooldownSec ?? current.cooldownSec) || 180),
+      snapshotIntervalMinutes: Math.max(
+        1,
+        Number(partial.snapshotIntervalMinutes ?? current.snapshotIntervalMinutes) || 60
+      ),
+      refreshIntervalMinutes: Math.max(
+        0,
+        partial.refreshIntervalMinutes !== undefined && Number.isFinite(Number(partial.refreshIntervalMinutes))
+          ? Number(partial.refreshIntervalMinutes)
+          : current.refreshIntervalMinutes
+      ),
+      updatedAt: new Date().toISOString(),
+    };
+
+    this.db
+      .prepare(
+        `INSERT INTO app_settings (key, value_json, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`
+      )
+      .run('binance_monitor_config', JSON.stringify(next), next.updatedAt);
     return next;
   }
 

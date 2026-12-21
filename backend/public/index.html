@@ -240,6 +240,62 @@
       </table>
     </div>
 
+    <!-- Central Binance Monitor Config -->
+    <div class="card full">
+      <h2>🎛 幣安網格監控中控設定（遠端同步至所有擴充套件）</h2>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;">
+        <div>
+          <label>啟用即時風險監控</label>
+          <select id="mcEnabled">
+            <option value="true">啟用</option>
+            <option value="false">停用</option>
+          </select>
+        </div>
+        <div>
+          <label>自動定時紀錄清單盈虧</label>
+          <select id="mcAutoSnapshot">
+            <option value="true">啟用</option>
+            <option value="false">停用</option>
+          </select>
+        </div>
+        <div>
+          <label>預設風險門檻（低於觸發）</label>
+          <input id="mcRiskThreshold" type="number" step="0.1" value="2.5" />
+        </div>
+        <div>
+          <label>掃描間隔（秒）</label>
+          <input id="mcPollSec" type="number" min="2" value="5" />
+        </div>
+        <div>
+          <label>警報冷卻（秒）</label>
+          <input id="mcCooldownSec" type="number" min="10" value="180" />
+        </div>
+        <div>
+          <label>紀錄間隔（分鐘）</label>
+          <input id="mcSnapshotMin" type="number" min="1" value="60" />
+        </div>
+        <div>
+          <label>自動重整（分鐘, 0 關）</label>
+          <input id="mcRefreshMin" type="number" min="0" value="30" />
+        </div>
+      </div>
+
+      <div style="margin-top:14px;">
+        <label style="margin-bottom:6px;">🎯 各合約專屬風險值門檻（未設定則套用預設門檻）</label>
+        <div id="mcContractList" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:8px;"></div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;">
+          <input id="mcNewSymbol" placeholder="合約如 NVDAUSDT" style="width:180px;margin-top:0;text-transform:uppercase;" />
+          <input id="mcNewThreshold" type="number" step="0.1" placeholder="門檻如 2.8" style="width:140px;margin-top:0;" />
+          <button class="secondary" style="margin-top:0;" onclick="addCentralContract()">+ 新增合約</button>
+        </div>
+      </div>
+
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px;">
+        <button onclick="saveCentralMonitorConfig()">💾 儲存中控設定（立即生效）</button>
+        <span id="mcStatusText" style="font-size:0.82rem;color:var(--muted);margin-top:10px;"></span>
+      </div>
+    </div>
+
     <!-- Mail Watchdog Settings -->
     <div class="card full">
       <h2>📧 異常寄信通知設定（手機離線 / 幣安超過 30 分鐘無資料）</h2>
@@ -488,6 +544,97 @@
       }).join('') || '<tr><td colspan="4" style="color:var(--muted)">尚無每小時截圖紀錄</td></tr>';
     }
 
+    let centralContractThresholds = {};
+
+    function renderCentralContracts() {
+      const box = document.getElementById('mcContractList');
+      const entries = Object.entries(centralContractThresholds).sort((a, b) => a[0].localeCompare(b[0]));
+      if (entries.length === 0) {
+        box.innerHTML = '<div style="color:var(--muted);font-size:0.82rem;">目前尚未設定個別合約門檻，全部套用預設門檻。</div>';
+        return;
+      }
+      box.innerHTML = entries.map(([sym, val]) => `
+        <div style="display:flex;gap:6px;align-items:center;background:#0b1220;border:1px solid var(--border);border-radius:8px;padding:6px 10px;">
+          <span style="font-weight:700;min-width:92px;font-size:0.85rem;">${escapeHtml(sym)}</span>
+          <input type="number" step="0.1" value="${escapeHtml(String(val))}"
+                 onchange="updateCentralContract('${escapeHtml(sym)}', this.value)"
+                 style="width:76px;margin-top:0;padding:5px 8px;" />
+          <button class="secondary small-btn" style="margin-top:0;padding:5px 8px;" onclick="removeCentralContract('${escapeHtml(sym)}')">移除</button>
+        </div>
+      `).join('');
+    }
+
+    function updateCentralContract(sym, val) {
+      const num = Number(val);
+      if (Number.isFinite(num) && num > 0) {
+        centralContractThresholds[sym] = num;
+      }
+    }
+
+    function removeCentralContract(sym) {
+      delete centralContractThresholds[sym];
+      renderCentralContracts();
+    }
+
+    function addCentralContract() {
+      const symEl = document.getElementById('mcNewSymbol');
+      const valEl = document.getElementById('mcNewThreshold');
+      const sym = symEl.value.trim().toUpperCase();
+      const num = Number(valEl.value);
+      if (!sym || !Number.isFinite(num) || num <= 0) {
+        alert('請輸入正確的合約名稱（例如 NVDAUSDT）與大於 0 的門檻值');
+        return;
+      }
+      centralContractThresholds[sym] = num;
+      symEl.value = '';
+      valEl.value = '';
+      renderCentralContracts();
+    }
+
+    async function loadCentralMonitorConfig() {
+      const res = await fetch('/api/v1/binance/config');
+      const data = await res.json();
+      const c = data.config || {};
+      document.getElementById('mcEnabled').value = c.enabled === false ? 'false' : 'true';
+      document.getElementById('mcAutoSnapshot').value = c.autoSnapshotEnabled === false ? 'false' : 'true';
+      document.getElementById('mcRiskThreshold').value = c.riskThreshold ?? 2.5;
+      document.getElementById('mcPollSec').value = c.pollIntervalSec ?? 5;
+      document.getElementById('mcCooldownSec').value = c.cooldownSec ?? 180;
+      document.getElementById('mcSnapshotMin').value = c.snapshotIntervalMinutes ?? 60;
+      document.getElementById('mcRefreshMin').value = c.refreshIntervalMinutes ?? 30;
+      centralContractThresholds = { ...(c.contractThresholds || {}) };
+      renderCentralContracts();
+
+      const updatedStr = c.updatedAt && new Date(c.updatedAt).getFullYear() > 1971
+        ? new Date(c.updatedAt).toLocaleString()
+        : '尚未儲存過（使用預設值）';
+      const hbStr = data.status?.lastBinanceDataAt
+        ? new Date(data.status.lastBinanceDataAt).toLocaleString()
+        : '尚未收到';
+      document.getElementById('mcStatusText').textContent =
+        `設定最後更新：${updatedStr} | 最後幣安連線/心跳：${hbStr}`;
+    }
+
+    async function saveCentralMonitorConfig() {
+      const body = {
+        enabled: document.getElementById('mcEnabled').value === 'true',
+        autoSnapshotEnabled: document.getElementById('mcAutoSnapshot').value === 'true',
+        riskThreshold: Number(document.getElementById('mcRiskThreshold').value) || 2.5,
+        contractThresholds: centralContractThresholds,
+        pollIntervalSec: Number(document.getElementById('mcPollSec').value) || 5,
+        cooldownSec: Number(document.getElementById('mcCooldownSec').value) || 180,
+        snapshotIntervalMinutes: Number(document.getElementById('mcSnapshotMin').value) || 60,
+        refreshIntervalMinutes: Math.max(0, Number(document.getElementById('mcRefreshMin').value) || 0),
+      };
+      await fetch('/api/v1/binance/config', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      await loadCentralMonitorConfig();
+      alert('✅ 已儲存中控設定！各電腦的 Chrome 擴充套件將於 1 分鐘內自動同步套用。');
+    }
+
     async function loadMailConfig() {
       const res = await fetch('/api/v1/mail/config');
       const data = await res.json();
@@ -543,7 +690,7 @@
 
     async function refreshAll() {
       await loadProjects();
-      await Promise.all([loadDevices(), loadAlerts(), loadSnapshots(), loadMailConfig()]);
+      await Promise.all([loadDevices(), loadAlerts(), loadSnapshots(), loadMailConfig(), loadCentralMonitorConfig()]);
     }
 
     document.getElementById('projectSelect').addEventListener('change', () => {

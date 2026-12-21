@@ -314,6 +314,35 @@ export function createApp(deps: {
     res.json({ ok: true, timestamp: new Date().toISOString() });
   });
 
+  // --- Central Binance Monitor Config ---
+  app.get('/api/v1/binance/config', (_req, res) => {
+    res.json({
+      config: store.getBinanceMonitorConfig(),
+      status: watchdog?.getStatus() ?? null,
+    });
+  });
+
+  app.put('/api/v1/binance/config', (req, res) => {
+    const body = req.body ?? {};
+    const saved = store.saveBinanceMonitorConfig({
+      enabled: typeof body.enabled === 'boolean' ? body.enabled : undefined,
+      autoSnapshotEnabled:
+        typeof body.autoSnapshotEnabled === 'boolean' ? body.autoSnapshotEnabled : undefined,
+      riskThreshold: body.riskThreshold !== undefined ? Number(body.riskThreshold) : undefined,
+      contractThresholds:
+        body.contractThresholds && typeof body.contractThresholds === 'object'
+          ? body.contractThresholds
+          : undefined,
+      pollIntervalSec: body.pollIntervalSec !== undefined ? Number(body.pollIntervalSec) : undefined,
+      cooldownSec: body.cooldownSec !== undefined ? Number(body.cooldownSec) : undefined,
+      snapshotIntervalMinutes:
+        body.snapshotIntervalMinutes !== undefined ? Number(body.snapshotIntervalMinutes) : undefined,
+      refreshIntervalMinutes:
+        body.refreshIntervalMinutes !== undefined ? Number(body.refreshIntervalMinutes) : undefined,
+    });
+    res.json({ config: saved });
+  });
+
   // --- Mail & Watchdog Settings ---
   app.get('/api/v1/mail/config', (_req, res) => {
     const cfg = store.getMailConfig();

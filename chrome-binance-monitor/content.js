@@ -484,12 +484,19 @@
     return grids.map((g) => {
       const legacyKey = `${g.symbol}_${g.priceRange}`;
       const sid = g.domStrategyId || g.strategyId || null;
+      const legacyCandidate = gridDetailsCache[legacyKey];
+      const legacyValid =
+        legacyCandidate &&
+        (!sid || !legacyCandidate.strategyId || String(legacyCandidate.strategyId) === String(sid)) &&
+        (!g.createdTime || !legacyCandidate.createdTime || legacyCandidate.createdTime === g.createdTime)
+          ? legacyCandidate
+          : null;
       const cached =
         gridDetailsCache[g.cacheKey] ||
         (sid && allCachedValues.find((c) => c?.strategyId && String(c.strategyId) === String(sid))) ||
         (g.createdTime &&
           allCachedValues.find((c) => c?.symbol === g.symbol && c?.createdTime === g.createdTime)) ||
-        gridDetailsCache[legacyKey] ||
+        legacyValid ||
         {};
       const startPrice = cached.startPrice ?? null;
       const strategyId = cached.strategyId ?? g.domStrategyId ?? null;
@@ -568,6 +575,26 @@
         const bodySample = (document.body?.textContent || '').slice(0, 8000);
         if (/U\s*本位(?:網格|网格)\s*\(0\)|暫無數據|暂无数据|No\s+running\s+bots/i.test(bodySample)) {
           seenGridsMap.clear();
+        }
+      }
+      // 依 strategyId 去重 seenGridsMap，保留有開倉時間或有風險率的完整項目
+      const seenBySid = new Map();
+      for (const [k, v] of seenGridsMap.entries()) {
+        const sid = v?.domStrategyId || v?.strategyId;
+        if (!sid) continue;
+        const sidStr = String(sid);
+        const prev = seenBySid.get(sidStr);
+        if (!prev) {
+          seenBySid.set(sidStr, { k, v });
+        } else {
+          const prevScore = (prev.v.createdTime ? 2 : 0) + (prev.v.riskValue !== null && prev.v.riskValue !== undefined ? 1 : 0);
+          const curScore = (v.createdTime ? 2 : 0) + (v.riskValue !== null && v.riskValue !== undefined ? 1 : 0);
+          if (curScore > prevScore) {
+            seenGridsMap.delete(prev.k);
+            seenBySid.set(sidStr, { k, v });
+          } else {
+            seenGridsMap.delete(k);
+          }
         }
       }
       const rawGrids = seenGridsMap.size > 0 ? Array.from(seenGridsMap.values()) : rawVisible;
@@ -724,8 +751,18 @@
         }
       }
       if (!cacheKey && item.strategyId) {
-        const matchedGrid = lastExtractedGrids.find((g) => g.domStrategyId === item.strategyId);
+        const matchedGrid = lastExtractedGrids.find(
+          (g) => String(g.domStrategyId || g.strategyId || '') === String(item.strategyId)
+        );
         if (matchedGrid) cacheKey = matchedGrid.cacheKey;
+      }
+      if (!cacheKey && item.strategyId) {
+        for (const [k, v] of seenGridsMap.entries()) {
+          if (String(v?.domStrategyId || v?.strategyId || '') === String(item.strategyId)) {
+            cacheKey = k;
+            break;
+          }
+        }
       }
       if (!cacheKey && item.strategyId) {
         const matchedKey = Object.keys(gridDetailsCache).find(

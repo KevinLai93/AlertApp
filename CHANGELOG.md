@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.5] - 2026-12-21
+
+### Fixed
+- **Chrome 幣安網格監控擴充套件 (`chrome-binance-monitor/content.js`)**:
+  - 於 `scanOnce()` 加入依 `strategyId` 去重 `seenGridsMap`，自動保留有開倉時間與風險率的完整項目，移除 API 攔截產生的重複列。
+  - `ALERTAPP_BINANCE_HOOK` 比對 `seenGridsMap` 既有的 `strategyId` 直接更新原項目，並修正 `幣別_區間` 舊 key 跨筆誤套問題。
+
 ## [1.3.4] - 2026-12-21
 
 ### Fixed
